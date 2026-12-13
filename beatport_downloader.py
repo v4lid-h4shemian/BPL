@@ -7,10 +7,6 @@ Benötigt ein aktives Beatport Streaming Professional/Professional+ Abo.
 
 Verwendung:
     python beatport_downloader.py <link_oder_datei>
-
-Beispiele:
-    python beatport_downloader.py https://www.beatport.com/playlist/my-playlist/123456
-    python beatport_downloader.py playlists.txt
 """
 
 import os
@@ -28,49 +24,24 @@ class BeatportAuth:
     """Handhabt die OAuth2-Authentifizierung bei Beatport."""
     
     BASE_URL = "https://api.beatport.com/v4"
+    # Client-ID von beatportdl - für Streaming-Access
+    CLIENT_ID = "ryZ8LuyQVPqbK2mBX2Hwt4qSMtnWuTYSqBPO92yQ"
     
     def __init__(self):
         self.session = requests.Session()
         self.session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
             "Accept": "application/json",
         })
         self.access_token = None
         self.refresh_token = None
-        self.client_id = None
         self.token_expiry = 0
-    
-    def get_client_id(self) -> str:
-        """Extrahiert die Client-ID aus den Beatport Developer Docs."""
-        if self.client_id:
-            return self.client_id
-        
-        print("[*] Rufe Client-ID ab...")
-        try:
-            response = self.session.get("https://api.beatport.com/v4/docs/")
-            response.raise_for_status()
-            
-            js_files = re.findall(r'/static/btprt/[^"]+\.js', response.text)
-            
-            for js_file in js_files:
-                js_url = f"https://api.beatport.com{js_file}"
-                js_response = self.session.get(js_url)
-                if js_response.status_code == 200:
-                    match = re.search(r"API_CLIENT_ID:\s*['\"]([^'\"]+)['\"]", js_response.text)
-                    if match:
-                        self.client_id = match.group(1)
-                        print(f"[+] Client-ID gefunden: {self.client_id[:8]}...")
-                        return self.client_id
-            
-            raise Exception("Client-ID konnte nicht extrahiert werden")
-        except Exception as e:
-            raise Exception(f"Fehler beim Abrufen der Client-ID: {e}")
+        self.issued_at = 0
     
     def login(self, username: str, password: str) -> bool:
-        """Führt den Login-Flow durch und holt Access/Refresh Tokens."""
+        """Führt den Login-Flow durch."""
         try:
-            client_id = self.get_client_id()
-            
+            # Schritt 1: Login mit Username/Passwort
             print("[*] Logge ein bei Beatport...")
             login_response = self.session.post(
                 f"{self.BASE_URL}/auth/login/",
@@ -82,16 +53,25 @@ class BeatportAuth:
                 raise Exception("Ungültige Login-Daten.")
             login_response.raise_for_status()
             
-            print("[*] Autorisiere OAuth2...")
-            redirect_uri = "https://api.beatport.com/v4/auth/o/post-message/"
-            auth_url = (
-                f"{self.BASE_URL}/auth/o/authorize/"
-                f"?client_id={client_id}"
-                f"&response_type=code"
-                f"&redirect_uri={redirect_uri}"
-            )
+            # Session-Cookie extrahieren
+            session_id = None
+            for cookie in login_response.cookies:
+                if cookie.name == "sessionid":
+                    session_id = cookie.value
+                    break
             
-            auth_response = self.session.get(auth_url, allow_redirects=False)
+            if not session_id:
+                raise Exception("Kein Session-Cookie erhalten")
+            
+            # Schritt 2: Autorisierung mit Session-Cookie
+            print("[*] Autorisiere OAuth2...")
+            auth_url = f"{self.BASE_URL}/auth/o/authorize/?client_id={self.CLIENT_ID}&response_type=code"
+            
+            auth_response = self.session.get(
+                auth_url,
+                cookies={"sessionid": session_id},
+                allow_redirects=False
+            )
             
             if auth_response.status_code in (301, 302):
                 location = auth_response.headers.get("Location", "")
@@ -99,18 +79,18 @@ class BeatportAuth:
                 if code_match:
                     code = code_match.group(1)
                 else:
-                    raise Exception(f"Auth-Code nicht gefunden")
+                    raise Exception("Auth-Code nicht gefunden")
             else:
                 raise Exception(f"Unerwarteter Status: {auth_response.status_code}")
             
-            print("[*] Tausche Code gegen Tokens...")
+            # Schritt 3: Token erhalten
+            print("[*] Hole Access Token...")
             token_response = self.session.post(
                 f"{self.BASE_URL}/auth/o/token/",
                 data={
                     "grant_type": "authorization_code",
                     "code": code,
-                    "client_id": client_id,
-                    "redirect_uri": redirect_uri,
+                    "client_id": self.CLIENT_ID,
                 },
                 headers={"Content-Type": "application/x-www-form-urlencoded"}
             )
@@ -119,13 +99,17 @@ class BeatportAuth:
             token_data = token_response.json()
             self.access_token = token_data["access_token"]
             self.refresh_token = token_data.get("refresh_token")
-            self.token_expiry = time.time() + token_data.get("expires_in", 600) - 30
+            self.issued_at = int(time.time())
+            self.token_expiry = self.issued_at + token_data.get("expires_in", 600)
             
-            print("[+] Erfolgreich authentifiziert!")
+            print(f"[+] Erfolgreich authentifiziert!")
+            print(f"[+] Token gültig bis: {time.ctime(self.token_expiry)}")
             return True
             
         except Exception as e:
             print(f"[-] Authentifizierung fehlgeschlagen: {e}")
+            import traceback
+            traceback.print_exc()
             return False
     
     def refresh(self) -> bool:
@@ -134,13 +118,12 @@ class BeatportAuth:
             return False
         
         try:
-            client_id = self.get_client_id()
             response = self.session.post(
                 f"{self.BASE_URL}/auth/o/token/",
                 data={
                     "grant_type": "refresh_token",
                     "refresh_token": self.refresh_token,
-                    "client_id": client_id,
+                    "client_id": self.CLIENT_ID,
                 },
                 headers={"Content-Type": "application/x-www-form-urlencoded"}
             )
@@ -149,7 +132,8 @@ class BeatportAuth:
             token_data = response.json()
             self.access_token = token_data["access_token"]
             self.refresh_token = token_data.get("refresh_token", self.refresh_token)
-            self.token_expiry = time.time() + token_data.get("expires_in", 600) - 30
+            self.issued_at = int(time.time())
+            self.token_expiry = self.issued_at + token_data.get("expires_in", 600)
             
             return True
         except Exception as e:
@@ -161,7 +145,8 @@ class BeatportAuth:
         if not self.access_token:
             return False
         
-        if time.time() >= self.token_expiry:
+        # 5 Minuten Puffer
+        if time.time() + 300 >= self.token_expiry:
             return self.refresh()
         
         return True
@@ -245,7 +230,7 @@ class BeatportPlaylist:
         return tracks
     
     def get_stream_url(self, track_id: str) -> str:
-        """Ruft die Stream-URL für einen Track ab (für Streaming-Abo)."""
+        """Ruft die Stream-URL für einen Track ab."""
         url = f"{self.BASE_URL}/catalog/tracks/{track_id}/stream/"
         
         response = self.session.get(url, headers=self.auth.get_headers())
@@ -254,39 +239,28 @@ class BeatportPlaylist:
             print(f"  [!] Stream: Zugriff verweigert (403)")
             return None
         
+        if response.status_code == 401:
+            print(f"  [!] Stream: Nicht autorisiert (401)")
+            return None
+        
         if response.status_code != 200:
             print(f"  [!] Stream: Fehler {response.status_code}")
+            try:
+                error_data = response.json()
+                print(f"      Detail: {error_data}")
+            except:
+                pass
             return None
         
         data = response.json()
-        
-        # Debug: Zeige was die API zurückgibt
-        print(f"  [DEBUG] Stream-Antwort: {json.dumps(data, indent=2)[:200]}...")
-        
-        # Die Antwort enthält eine "stream_url"
         stream_url = data.get("stream_url")
+        
         if not stream_url:
-            print(f"  [!] Keine Stream-URL in Antwort gefunden")
+            print(f"  [!] Keine Stream-URL gefunden")
+            print(f"      Antwort: {json.dumps(data, indent=2)[:300]}")
             return None
         
         return stream_url
-    
-    def get_download_url(self, track_id: str, quality: str = "lossless") -> str:
-        """Ruft die Download-URL für einen Track ab (für gekaufte Tracks)."""
-        url = f"{self.BASE_URL}/catalog/tracks/{track_id}/download/"
-        params = {"quality": quality}
-        
-        response = self.session.get(url, headers=self.auth.get_headers(), params=params)
-        
-        if response.status_code == 403:
-            return None
-        
-        if response.status_code != 200:
-            return None
-        
-        data = response.json()
-        location = data.get("location")
-        return location
     
     def download_file(self, url: str, filepath: Path) -> bool:
         """Lädt eine Datei von einer URL herunter."""
@@ -337,19 +311,14 @@ class BeatportPlaylist:
         
         print(f"  [↓] Lade FLAC: {filename}")
         
-        # Zuerst Stream-URL versuchen (für Streaming-Abo)
-        download_url = self.get_stream_url(track_id)
+        # Stream-URL abrufen
+        stream_url = self.get_stream_url(track_id)
         
-        # Fallback: Download-URL versuchen (für gekaufte Tracks)
-        if not download_url:
-            print(f"  [*] Stream nicht verfügbar, versuche Download...")
-            download_url = self.get_download_url(track_id, quality="lossless")
-        
-        if not download_url:
+        if not stream_url:
             return False
         
         # Datei herunterladen
-        if self.download_file(download_url, filepath):
+        if self.download_file(stream_url, filepath):
             file_size = filepath.stat().st_size
             print(f"  [✓] Gespeichert: {filename} ({file_size / 1024 / 1024:.1f} MB)")
             return True
@@ -480,7 +449,6 @@ def main():
 Beispiele:
   %(prog)s https://www.beatport.com/playlist/my-playlist/123456
   %(prog)s playlists.txt
-  %(prog)s --output ./music playlists.txt
   
 Voraussetzungen:
   - Beatport Streaming Professional oder Professional+ Abo
@@ -539,6 +507,8 @@ Voraussetzungen:
             results.append({"url": link, **result})
         except Exception as e:
             print(f"[-] Fehler: {e}")
+            import traceback
+            traceback.print_exc()
             results.append({"url": link, "error": str(e), "status": "failed"})
         
         if i < len(links):
