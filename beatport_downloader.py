@@ -322,9 +322,9 @@ class BeatportPlaylist:
         filename = re.sub(r'[<>:"/\\|?*]', '_', filename)
         filepath = output_dir / filename
         
+        # Lösche existierende Datei um sie neu zu laden
         if filepath.exists():
-            print(f"  [~] Übersprungen: {filename}")
-            return True
+            filepath.unlink()
         
         print(f"  [↓] Lade FLAC: {filename}")
         
@@ -334,10 +334,22 @@ class BeatportPlaylist:
         if not stream_url:
             return False
         
+        print(f"  [DEBUG] Stream URL: {stream_url}")
+        
         # Datei herunterladen
         if self.download_file(stream_url, filepath):
             file_size = filepath.stat().st_size
-            print(f"  [✓] Gespeichert: {filename} ({file_size / 1024 / 1024:.1f} MB)")
+            print(f"  [✓] Gespeichert: {filename} ({file_size / 1024 / 1024:.2f} MB)")
+            
+            # Prüfe ob die Datei wirklich eine FLAC-Datei ist
+            if file_size < 100000:  # Weniger als 100 KB
+                print(f"  [!] WARNUNG: Datei ist sehr klein ({file_size} Bytes)")
+                print(f"  [!] Datei-Inhalt (erste 200 Bytes):")
+                with open(filepath, 'rb') as f:
+                    content = f.read(200)
+                    print(f"      {content[:200]}")
+                return False
+            
             return True
         else:
             return False
