@@ -1,295 +1,265 @@
 #!/usr/bin/env python3
 """
-Beatport Playlist Downloader - HLS Stream Version
-Benötigt: ffmpeg (https://ffmpeg.org/download.html)
+Beatport Playlist Downloader - Automatische beatportdl Integration
+Lädt beatportdl automatisch herunter und verwendet es für Downloads
 """
 
 import os
-import re
 import sys
 import json
 import time
 import requests
 import subprocess
+import platform
 from pathlib import Path
-from urllib.parse import urlparse, urljoin
 
 class BeatportDownloader:
-    def __init__(self, username, password):
-        self.username = username
-        self.password = password
-        self.session = requests.Session()
-        self.session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Accept": "application/json",
-        })
-        self.client_id = "ryZ8LuyQVPqbK2mBX2Hwt4qSMtnWuTYSqBPO92yQ"
-        self.access_token = None
-        self.base_url = "https://api.beatport.com/v4"
+    def __init__(self):
+        self.system = platform.system().lower()
+        self.arch = platform.machine().lower()
+        self.beatportdl_path = None
+        self.config_dir = Path.home() / ".beatport_downloader"
+        self.config_dir.mkdir(exist_ok=True)
     
-    def check_ffmpeg(self):
-        """Prüft ob ffmpeg installiert ist"""
+    def get_beatportdl_url(self):
+        """Gibt die Download-URL für beatportdl basierend auf dem System zurück"""
+        base_url = "https://github.com/unspok3n/beatportdl/releases/latest/download"
+        
+        if self.system == "windows":
+            if "arm" in self.arch:
+                return f"{base_url}/beatportdl-windows-arm64.exe"
+            return f"{base_url}/beatportdl-windows-amd64.exe"
+        elif self.system == "darwin":  # macOS
+            if "arm" in self.arch:
+                return f"{base_url}/beatportdl-darwin-arm64"
+            return f"{base_url}/beatportdl-darwin-amd64"
+        elif self.system == "linux":
+            if "arm" in self.arch:
+                return f"{base_url}/beatportdl-linux-arm64"
+            return f"{base_url}/beatportdl-linux-amd64"
+        else:
+            raise Exception(f"Nicht unterstütztes System: {self.system}")
+    
+    def download_beatportdl(self):
+        """Lädt beatportdl herunter"""
+        url = self.get_beatportdl_url()
+        
+        if self.system == "windows":
+            filename = "beatportdl.exe"
+        else:
+            filename = "beatportdl"
+        
+        self.beatportdl_path = self.config_dir / filename
+        
+        if self.beatportdl_path.exists():
+            print(f"[+] beatportdl bereits vorhanden: {self.beatportdl_path}")
+            return True
+        
+        print(f"[*] Lade beatportdl herunter...")
+        print(f"    URL: {url}")
+        
         try:
-            result = subprocess.run(['ffmpeg', '-version'], capture_output=True, text=True)
-            if result.returncode == 0:
-                return True
-        except:
-            pass
-        return False
-    
-    def login(self):
-        print("[*] Login...")
-        
-        resp = self.session.post(
-            f"{self.base_url}/auth/login/",
-            json={"username": self.username, "password": self.password}
-        )
-        
-        if resp.status_code != 200:
-            print(f"[-] Login fehlgeschlagen: {resp.status_code}")
-            return False
-        
-        session_id = None
-        for cookie in resp.cookies:
-            if cookie.name == "sessionid":
-                session_id = cookie.value
-                break
-        
-        if not session_id:
-            print("[-] Kein Session-Cookie")
-            return False
-        
-        auth_url = f"{self.base_url}/auth/o/authorize/?client_id={self.client_id}&response_type=code"
-        resp = self.session.get(auth_url, cookies={"sessionid": session_id}, allow_redirects=False)
-        
-        if resp.status_code not in [301, 302]:
-            print(f"[-] Auth fehlgeschlagen: {resp.status_code}")
-            return False
-        
-        location = resp.headers.get("Location", "")
-        code_match = re.search(r'[?&]code=([^&]+)', location)
-        if not code_match:
-            print("[-] Kein Auth-Code")
-            return False
-        
-        code = code_match.group(1)
-        
-        resp = self.session.post(
-            f"{self.base_url}/auth/o/token/",
-            data={
-                "grant_type": "authorization_code",
-                "code": code,
-                "client_id": self.client_id,
-            }
-        )
-        
-        if resp.status_code != 200:
-            print(f"[-] Token fehlgeschlagen: {resp.status_code}")
-            return False
-        
-        token_data = resp.json()
-        self.access_token = token_data["access_token"]
-        print("[+] Login erfolgreich")
-        return True
-    
-    def get_headers(self):
-        return {
-            "Authorization": f"Bearer {self.access_token}",
-            "Accept": "application/json",
-        }
-    
-    def get_playlist_tracks(self, playlist_id):
-        url = f"{self.base_url}/catalog/playlists/{playlist_id}/tracks/"
-        tracks = []
-        page = 1
-        
-        while True:
-            resp = self.session.get(url, headers=self.get_headers(), params={"page": page, "per_page": 100})
-            if resp.status_code != 200:
-                break
+            response = requests.get(url, stream=True, timeout=120)
+            response.raise_for_status()
             
-            data = resp.json()
-            results = data.get("results", [])
+            total_size = int(response.headers.get('content-length', 0))
+            downloaded = 0
             
-            for item in results:
-                if "track" in item:
-                    tracks.append(item["track"])
+            with open(self.beatportdl_path, 'wb') as f:
+                for chunk in response.iter_content(chunk_size=8192):
+                    f.write(chunk)
+                    downloaded += len(chunk)
+                    if total_size > 0:
+                        percent = (downloaded / total_size) * 100
+                        print(f"\r    Fortschritt: {percent:.1f}%", end='', flush=True)
             
-            if not data.get("next"):
-                break
-            page += 1
-        
-        return tracks
-    
-    def download_hls_stream(self, m3u8_url, output_path):
-        """Lädt einen HLS-Stream mit ffmpeg herunter"""
-        try:
-            # ffmpeg Befehl zum Download und Konvertieren
-            cmd = [
-                'ffmpeg',
-                '-i', m3u8_url,           # Input M3U8 URL
-                '-c', 'copy',             # Copy streams ohne Re-encoding
-                '-bsf:a', 'aac_adtstoasc', # Convert AAC ADTS to ASC
-                '-y',                      # Überschreiben
-                str(output_path)
-            ]
+            print()  # Neue Zeile
             
-            # ffmpeg ausführen
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=300  # 5 Minuten Timeout
-            )
+            # Ausführbar machen (Linux/macOS)
+            if self.system != "windows":
+                os.chmod(self.beatportdl_path, 0o755)
             
-            if result.returncode != 0:
-                print(f"  [!] ffmpeg Fehler: {result.stderr[:200]}")
-                return False
-            
-            # Prüfe Dateigröße
-            if not output_path.exists() or output_path.stat().st_size < 100000:
-                print(f"  [!] Datei zu klein")
-                return False
-            
+            print(f"[+] beatportdl heruntergeladen: {self.beatportdl_path}")
             return True
             
-        except subprocess.TimeoutExpired:
-            print(f"  [!] Timeout")
-            return False
         except Exception as e:
-            print(f"  [!] Fehler: {e}")
+            print(f"\n[-] Download fehlgeschlagen: {e}")
             return False
     
-    def download_track(self, track_id, output_path):
-        """Lädt einen Track herunter"""
-        # Stream-URL holen
-        stream_url = f"{self.base_url}/catalog/tracks/{track_id}/stream/"
-        resp = self.session.get(stream_url, headers=self.get_headers())
+    def create_config(self, username, password, output_dir):
+        """Erstellt die beatportdl Konfigurationsdatei"""
+        config = {
+            "username": username,
+            "password": password,
+            "quality": "lossless",
+            "show_progress": True,
+            "write_error_log": True,
+            "max_download_workers": 5,
+            "max_global_workers": 5,
+            "downloads_directory": str(output_dir),
+            "sort_by_context": True,
+            "sort_by_label": False,
+            "force_release_directories": False,
+            "track_exists": "skip",
+            "track_number_padding": 2,
+            "cover_size": "1400x1400",
+            "keep_cover": True,
+            "fix_tags": True,
+            "tag_mappings": {
+                "flac": {
+                    "track_name": "TITLE",
+                    "track_artists": "ARTIST",
+                    "track_number": "TRACKNUMBER",
+                    "track_subgenre_or_genre": "GENRE",
+                    "track_key": "KEY",
+                    "track_bpm": "BPM",
+                    "track_isrc": "ISRC",
+                    "release_name": "ALBUM",
+                    "release_artists": "ALBUMARTIST",
+                    "release_date": "DATE",
+                    "release_track_count": "TOTALTRACKS",
+                    "release_catalog_number": "CATALOGNUMBER",
+                    "release_label": "LABEL"
+                }
+            },
+            "track_file_template": "{number}. {artists} - {name} ({mix_name})",
+            "playlist_directory_template": "{name}",
+            "artists_limit": 3,
+            "artists_short_form": "VA",
+            "key_system": "standard-short"
+        }
         
-        if resp.status_code != 200:
-            print(f"  [!] Stream-Endpunkt Fehler: {resp.status_code}")
-            return False
+        config_path = self.config_dir / "beatportdl-config.yml"
         
-        data = resp.json()
-        m3u8_url = data.get("stream_url")
+        # YAML Format (einfache Implementierung)
+        with open(config_path, 'w', encoding='utf-8') as f:
+            f.write(self.dict_to_yaml(config))
         
-        if not m3u8_url:
-            print(f"  [!] Keine Stream-URL")
-            return False
-        
-        # HLS Stream mit ffmpeg herunterladen
-        return self.download_hls_stream(m3u8_url, output_path)
+        print(f"[+] Konfiguration erstellt: {config_path}")
+        return config_path
     
-    def process_playlist(self, url, output_dir):
-        # Playlist ID extrahieren
-        match = re.search(r'/(\d+)(?:\?|$)', url)
-        if not match:
-            print(f"[-] Keine Playlist-ID in {url}")
-            return
-        
-        playlist_id = match.group(1)
-        print(f"\n{'='*60}")
-        print(f"Playlist ID: {playlist_id}")
-        print(f"{'='*60}")
-        
-        # Playlist Info
-        resp = self.session.get(
-            f"{self.base_url}/catalog/playlists/{playlist_id}/",
-            headers=self.get_headers()
-        )
-        
-        if resp.status_code != 200:
-            print(f"[-] Playlist nicht gefunden")
-            return
-        
-        playlist_info = resp.json()
-        playlist_name = playlist_info.get("name", "Unknown")
-        print(f"[+] Playlist: {playlist_name}")
-        
-        # Output Ordner
-        safe_name = re.sub(r'[<>:"/\\|?*]', '_', playlist_name)
-        output_path = Path(output_dir) / safe_name
-        output_path.mkdir(parents=True, exist_ok=True)
-        
-        # Tracks laden
-        print("\n[*] Lade Tracks...")
-        tracks = self.get_playlist_tracks(playlist_id)
-        print(f"[+] {len(tracks)} Tracks gefunden")
-        
-        # Tracks herunterladen
-        print(f"\n[*] Starte Download (HLS → M4A)...")
-        success = 0
-        failed = 0
-        
-        for i, track in enumerate(tracks, 1):
-            track_id = track.get("id")
-            track_name = track.get("name", "Unknown")
-            artists = track.get("artists", [])
-            artist_names = ", ".join([a.get("name", "") for a in artists])
+    def dict_to_yaml(self, data, indent=0):
+        """Konvertiert dict zu YAML"""
+        yaml_str = ""
+        for key, value in data.items():
+            yaml_str += "  " * indent + f"{key}: "
             
-            print(f"\n[{i}/{len(tracks)}] {artist_names} - {track_name}")
-            
-            if not track_id:
-                failed += 1
-                continue
-            
-            # Dateiname (M4A statt FLAC da es AAC ist)
-            if track.get("mix_name"):
-                filename = f"{i:03d} - {artist_names} - {track_name} ({track['mix_name']}).m4a"
+            if isinstance(value, dict):
+                yaml_str += "\n"
+                yaml_str += self.dict_to_yaml(value, indent + 1)
+            elif isinstance(value, bool):
+                yaml_str += "true\n" if value else "false\n"
+            elif isinstance(value, str):
+                yaml_str += f'"{value}"\n'
             else:
-                filename = f"{i:03d} - {artist_names} - {track_name}.m4a"
-            
-            filename = re.sub(r'[<>:"/\\|?*]', '_', filename)
-            filepath = output_path / filename
-            
-            if filepath.exists() and filepath.stat().st_size > 100000:
-                print(f"  [~] Übersprungen")
-                success += 1
-                continue
-            
-            if self.download_track(track_id, filepath):
-                file_size = filepath.stat().st_size / 1024 / 1024
-                print(f"  [✓] Erfolgreich ({file_size:.1f} MB)")
-                success += 1
-            else:
-                print(f"  [-] Fehlgeschlagen")
-                failed += 1
-            
-            time.sleep(0.5)
+                yaml_str += f"{value}\n"
         
-        print(f"\n{'='*60}")
-        print(f"Erfolgreich: {success}/{len(tracks)}")
-        print(f"Fehlgeschlagen: {failed}/{len(tracks)}")
-        print(f"{'='*60}")
-        print(f"\n[!] Hinweis: Beatport Streaming liefert nur 128k AAC, nicht FLAC!")
-        print(f"[!] Für FLAC brauchst du ein Kauf-Abo oder beatportdl")
+        return yaml_str
+    
+    def download_playlist(self, url, username, password, output_dir):
+        """Lädt eine Playlist herunter"""
+        # beatportdl herunterladen wenn nötig
+        if not self.download_beatportdl():
+            return False
+        
+        # Konfiguration erstellen
+        config_path = self.create_config(username, password, output_dir)
+        
+        # beatportdl ausführen
+        print(f"\n[*] Starte Download...")
+        print(f"    Playlist: {url}")
+        print(f"    Ausgabe: {output_dir}")
+        
+        try:
+            # beatportdl mit URL als Argument
+            cmd = [
+                str(self.beatportdl_path),
+                "-config", str(config_path),
+                url
+            ]
+            
+            print(f"\n[*] Befehl: {' '.join(cmd)}\n")
+            
+            # Prozess starten
+            process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                universal_newlines=True
+            )
+            
+            # Output in Echtzeit anzeigen
+            for line in process.stdout:
+                print(line, end='')
+            
+            process.wait()
+            
+            if process.returncode == 0:
+                print(f"\n[+] Download erfolgreich!")
+                return True
+            else:
+                print(f"\n[-] Download fehlgeschlagen (Exit Code: {process.returncode})")
+                return False
+                
+        except Exception as e:
+            print(f"\n[-] Fehler beim Ausführen: {e}")
+            return False
 
 def main():
+    print("="*60)
+    print("Beatport Playlist Downloader")
+    print("="*60)
+    
     if len(sys.argv) < 2:
-        print("Usage: python beatport_downloader.py <playlist_url>")
+        print("\nVerwendung:")
+        print("  python beatport_downloader.py <playlist_url>")
+        print("\nBeispiel:")
+        print("  python beatport_downloader.py https://www.beatport.com/playlist/my-playlist/123456")
         sys.exit(1)
     
     url = sys.argv[1]
     
     # Login-Daten
-    username = os.environ.get("BEATPORT_USERNAME") or input("Username: ")
-    password = os.environ.get("BEATPORT_PASSWORD") or input("Password: ")
+    print("\n" + "="*60)
+    print("Login-Daten")
+    print("="*60)
     
-    downloader = BeatportDownloader(username, password)
+    username = os.environ.get("BEATPORT_USERNAME")
+    password = os.environ.get("BEATPORT_PASSWORD")
     
-    # Prüfe ffmpeg
-    if not downloader.check_ffmpeg():
-        print("[-] ffmpeg nicht gefunden!")
-        print("[!] Bitte installiere ffmpeg: https://ffmpeg.org/download.html")
+    if not username:
+        username = input("\nBeatport E-Mail: ").strip()
+    
+    if not password:
+        password = input("Beatport Passwort: ").strip()
+    
+    if not username or not password:
+        print("[-] Login-Daten fehlen!")
         sys.exit(1)
     
-    print("[+] ffmpeg gefunden")
+    # Ausgabe-Verzeichnis
+    output_dir = Path.cwd() / "downloads"
+    output_dir.mkdir(exist_ok=True)
     
-    if not downloader.login():
-        print("[-] Login fehlgeschlagen")
+    print(f"\n[+] Ausgabe-Verzeichnis: {output_dir}")
+    
+    # Downloader starten
+    downloader = BeatportDownloader()
+    
+    success = downloader.download_playlist(url, username, password, output_dir)
+    
+    if success:
+        print(f"\n{'='*60}")
+        print("[+] Fertig!")
+        print(f"{'='*60}")
+        print(f"\nDownloads befinden sich in: {output_dir}")
+    else:
+        print(f"\n{'='*60}")
+        print("[-] Download fehlgeschlagen")
+        print(f"{'='*60}")
         sys.exit(1)
-    
-    downloader.process_playlist(url, ".")
 
 if __name__ == "__main__":
     main()
