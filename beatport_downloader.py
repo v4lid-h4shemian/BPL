@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Beatport Playlist Downloader - Debug Version
+Beatport Playlist Downloader - HLS Stream Version
+Benötigt: ffmpeg (https://ffmpeg.org/download.html)
 """
 
 import os
@@ -9,8 +10,9 @@ import sys
 import json
 import time
 import requests
+import subprocess
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 class BeatportDownloader:
     def __init__(self, username, password):
@@ -25,10 +27,19 @@ class BeatportDownloader:
         self.access_token = None
         self.base_url = "https://api.beatport.com/v4"
     
+    def check_ffmpeg(self):
+        """Prüft ob ffmpeg installiert ist"""
+        try:
+            result = subprocess.run(['ffmpeg', '-version'], capture_output=True, text=True)
+            if result.returncode == 0:
+                return True
+        except:
+            pass
+        return False
+    
     def login(self):
         print("[*] Login...")
         
-        # Login
         resp = self.session.post(
             f"{self.base_url}/auth/login/",
             json={"username": self.username, "password": self.password}
@@ -36,10 +47,8 @@ class BeatportDownloader:
         
         if resp.status_code != 200:
             print(f"[-] Login fehlgeschlagen: {resp.status_code}")
-            print(f"    Response: {resp.text[:500]}")
             return False
         
-        # Session ID aus Cookies
         session_id = None
         for cookie in resp.cookies:
             if cookie.name == "sessionid":
@@ -47,12 +56,9 @@ class BeatportDownloader:
                 break
         
         if not session_id:
-            print("[-] Kein Session-Cookie erhalten")
+            print("[-] Kein Session-Cookie")
             return False
         
-        print(f"[+] Session ID erhalten")
-        
-        # Auth Code
         auth_url = f"{self.base_url}/auth/o/authorize/?client_id={self.client_id}&response_type=code"
         resp = self.session.get(auth_url, cookies={"sessionid": session_id}, allow_redirects=False)
         
@@ -63,13 +69,11 @@ class BeatportDownloader:
         location = resp.headers.get("Location", "")
         code_match = re.search(r'[?&]code=([^&]+)', location)
         if not code_match:
-            print("[-] Kein Auth-Code gefunden")
+            print("[-] Kein Auth-Code")
             return False
         
         code = code_match.group(1)
-        print(f"[+] Auth-Code erhalten")
         
-        # Token
         resp = self.session.post(
             f"{self.base_url}/auth/o/token/",
             data={
@@ -85,8 +89,7 @@ class BeatportDownloader:
         
         token_data = resp.json()
         self.access_token = token_data["access_token"]
-        print(f"[+] Token erhalten")
-        
+        print("[+] Login erfolgreich")
         return True
     
     def get_headers(self):
@@ -96,7 +99,6 @@ class BeatportDownloader:
         }
     
     def get_playlist_tracks(self, playlist_id):
-        """Holt alle Tracks einer Playlist"""
         url = f"{self.base_url}/catalog/playlists/{playlist_id}/tracks/"
         tracks = []
         page = 1
@@ -104,7 +106,6 @@ class BeatportDownloader:
         while True:
             resp = self.session.get(url, headers=self.get_headers(), params={"page": page, "per_page": 100})
             if resp.status_code != 200:
-                print(f"[-] Fehler beim Laden der Tracks: {resp.status_code}")
                 break
             
             data = resp.json()
@@ -114,80 +115,76 @@ class BeatportDownloader:
                 if "track" in item:
                     tracks.append(item["track"])
             
-            print(f"  Seite {page}: {len(results)} Tracks")
-            
             if not data.get("next"):
                 break
             page += 1
         
         return tracks
     
+    def download_hls_stream(self, m3u8_url, output_path):
+        """Lädt einen HLS-Stream mit ffmpeg herunter"""
+        try:
+            # ffmpeg Befehl zum Download und Konvertieren
+            cmd = [
+                'ffmpeg',
+                '-i', m3u8_url,           # Input M3U8 URL
+                '-c', 'copy',             # Copy streams ohne Re-encoding
+                '-bsf:a', 'aac_adtstoasc', # Convert AAC ADTS to ASC
+                '-y',                      # Überschreiben
+                str(output_path)
+            ]
+            
+            # ffmpeg ausführen
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=300  # 5 Minuten Timeout
+            )
+            
+            if result.returncode != 0:
+                print(f"  [!] ffmpeg Fehler: {result.stderr[:200]}")
+                return False
+            
+            # Prüfe Dateigröße
+            if not output_path.exists() or output_path.stat().st_size < 100000:
+                print(f"  [!] Datei zu klein")
+                return False
+            
+            return True
+            
+        except subprocess.TimeoutExpired:
+            print(f"  [!] Timeout")
+            return False
+        except Exception as e:
+            print(f"  [!] Fehler: {e}")
+            return False
+    
     def download_track(self, track_id, output_path):
-        """Lädt einen Track herunter mit detailliertem Debugging"""
-        
-        # Versuche /stream/ Endpunkt
+        """Lädt einen Track herunter"""
+        # Stream-URL holen
         stream_url = f"{self.base_url}/catalog/tracks/{track_id}/stream/"
-        print(f"\n  [DEBUG] Request: GET {stream_url}")
-        
         resp = self.session.get(stream_url, headers=self.get_headers())
         
-        print(f"  [DEBUG] Status: {resp.status_code}")
-        print(f"  [DEBUG] Headers: {dict(resp.headers)}")
+        if resp.status_code != 200:
+            print(f"  [!] Stream-Endpunkt Fehler: {resp.status_code}")
+            return False
         
-        # Zeige die komplette Antwort
-        print(f"  [DEBUG] Response (erste 1000 Zeichen):")
-        print(f"  {resp.text[:1000]}")
+        data = resp.json()
+        m3u8_url = data.get("stream_url")
         
-        if resp.status_code == 200:
-            # Prüfe ob es JSON ist
-            try:
-                data = resp.json()
-                print(f"  [DEBUG] JSON Response: {json.dumps(data, indent=2)[:500]}")
-                
-                # Wenn es eine stream_url enthält
-                if "stream_url" in data:
-                    actual_url = data["stream_url"]
-                    print(f"  [DEBUG] Actual stream URL: {actual_url}")
-                    
-                    # Lade von der actual URL
-                    resp2 = self.session.get(actual_url, stream=True)
-                    print(f"  [DEBUG] Download Status: {resp2.status_code}")
-                    print(f"  [DEBUG] Download Headers: {dict(resp2.headers)}")
-                    
-                    if resp2.status_code == 200:
-                        with open(output_path, 'wb') as f:
-                            for chunk in resp2.iter_content(chunk_size=8192):
-                                f.write(chunk)
-                        
-                        file_size = os.path.getsize(output_path)
-                        print(f"  [DEBUG] File size: {file_size} bytes ({file_size/1024/1024:.2f} MB)")
-                        
-                        if file_size < 10000:
-                            print(f"  [!] Datei zu klein, zeige Inhalt:")
-                            with open(output_path, 'rb') as f:
-                                content = f.read(500)
-                                print(f"      {content}")
-                            return False
-                        
-                        return True
-            except:
-                # Keine JSON-Antwort, vielleicht direkter Stream?
-                print(f"  [DEBUG] Keine JSON-Antwort, speichere direkt")
-                with open(output_path, 'wb') as f:
-                    f.write(resp.content)
-                
-                file_size = os.path.getsize(output_path)
-                print(f"  [DEBUG] File size: {file_size} bytes")
-                return file_size > 10000
+        if not m3u8_url:
+            print(f"  [!] Keine Stream-URL")
+            return False
         
-        return False
+        # HLS Stream mit ffmpeg herunterladen
+        return self.download_hls_stream(m3u8_url, output_path)
     
     def process_playlist(self, url, output_dir):
-        """Verarbeitet eine Playlist"""
         # Playlist ID extrahieren
         match = re.search(r'/(\d+)(?:\?|$)', url)
         if not match:
-            print(f"[-] Keine Playlist-ID gefunden in {url}")
+            print(f"[-] Keine Playlist-ID in {url}")
             return
         
         playlist_id = match.group(1)
@@ -202,7 +199,7 @@ class BeatportDownloader:
         )
         
         if resp.status_code != 200:
-            print(f"[-] Playlist nicht gefunden: {resp.status_code}")
+            print(f"[-] Playlist nicht gefunden")
             return
         
         playlist_info = resp.json()
@@ -220,7 +217,7 @@ class BeatportDownloader:
         print(f"[+] {len(tracks)} Tracks gefunden")
         
         # Tracks herunterladen
-        print(f"\n[*] Starte Download...")
+        print(f"\n[*] Starte Download (HLS → M4A)...")
         success = 0
         failed = 0
         
@@ -233,37 +230,39 @@ class BeatportDownloader:
             print(f"\n[{i}/{len(tracks)}] {artist_names} - {track_name}")
             
             if not track_id:
-                print(f"  [!] Keine Track-ID")
                 failed += 1
                 continue
             
-            # Dateiname
+            # Dateiname (M4A statt FLAC da es AAC ist)
             if track.get("mix_name"):
-                filename = f"{i:03d} - {artist_names} - {track_name} ({track['mix_name']}).flac"
+                filename = f"{i:03d} - {artist_names} - {track_name} ({track['mix_name']}).m4a"
             else:
-                filename = f"{i:03d} - {artist_names} - {track_name}.flac"
+                filename = f"{i:03d} - {artist_names} - {track_name}.m4a"
             
             filename = re.sub(r'[<>:"/\\|?*]', '_', filename)
             filepath = output_path / filename
             
-            if filepath.exists() and filepath.stat().st_size > 10000:
-                print(f"  [~] Übersprungen (existiert bereits)")
+            if filepath.exists() and filepath.stat().st_size > 100000:
+                print(f"  [~] Übersprungen")
                 success += 1
                 continue
             
             if self.download_track(track_id, filepath):
-                print(f"  [✓] Erfolgreich")
+                file_size = filepath.stat().st_size / 1024 / 1024
+                print(f"  [✓] Erfolgreich ({file_size:.1f} MB)")
                 success += 1
             else:
                 print(f"  [-] Fehlgeschlagen")
                 failed += 1
             
-            time.sleep(1)
+            time.sleep(0.5)
         
         print(f"\n{'='*60}")
         print(f"Erfolgreich: {success}/{len(tracks)}")
         print(f"Fehlgeschlagen: {failed}/{len(tracks)}")
         print(f"{'='*60}")
+        print(f"\n[!] Hinweis: Beatport Streaming liefert nur 128k AAC, nicht FLAC!")
+        print(f"[!] Für FLAC brauchst du ein Kauf-Abo oder beatportdl")
 
 def main():
     if len(sys.argv) < 2:
@@ -277,6 +276,14 @@ def main():
     password = os.environ.get("BEATPORT_PASSWORD") or input("Password: ")
     
     downloader = BeatportDownloader(username, password)
+    
+    # Prüfe ffmpeg
+    if not downloader.check_ffmpeg():
+        print("[-] ffmpeg nicht gefunden!")
+        print("[!] Bitte installiere ffmpeg: https://ffmpeg.org/download.html")
+        sys.exit(1)
+    
+    print("[+] ffmpeg gefunden")
     
     if not downloader.login():
         print("[-] Login fehlgeschlagen")
