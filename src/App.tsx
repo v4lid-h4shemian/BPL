@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'overview' | 'install' | 'usage' | 'api'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'install' | 'usage' | 'api' | 'flac'>('overview');
   const [links, setLinks] = useState('');
   const [copied, setCopied] = useState('');
 
@@ -59,27 +59,31 @@ export default function App() {
             Beatport Playlists → FLAC Dateien
           </h2>
           <p className="text-gray-400 text-lg max-w-2xl mx-auto">
-            Automatischer Download von Tracks aus Beatport-Playlists in höchster Audioqualität.
-            Unterstützt Batch-Verarbeitung mehrerer Playlists.
+            Automatischer Download von Tracks aus Beatport-Playlists in höchster Audioqualität (44.1 kHz FLAC).
+            Mit deinem Beatport Streaming Professional Abo.
           </p>
+          <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-emerald-500/10 border border-emerald-500/30">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span className="text-sm text-emerald-400">Benötigt: Beatport Streaming Professional Abo (€29.99/Monat)</span>
+          </div>
         </div>
 
         {/* Feature Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-10">
           <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-5 hover:border-emerald-500/50 transition-colors">
-            <div className="text-3xl mb-3">📁</div>
-            <h3 className="font-semibold text-white mb-2">Datei-Input</h3>
-            <p className="text-sm text-gray-400">Übergib eine Textdatei mit mehreren Playlist-Links (einer pro Zeile)</p>
+            <div className="text-3xl mb-3">🎵</div>
+            <h3 className="font-semibold text-white mb-2">FLAC 44.1 kHz</h3>
+            <p className="text-sm text-gray-400">Verlustfreies Audio über dein Beatport Streaming Professional Abo</p>
           </div>
           <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-5 hover:border-cyan-500/50 transition-colors">
-            <div className="text-3xl mb-3">🎧</div>
-            <h3 className="font-semibold text-white mb-2">FLAC Format</h3>
-            <p className="text-sm text-gray-400">Lädt Tracks in verlustfreiem FLAC-Format für maximale Audioqualität</p>
+            <div className="text-3xl mb-3">📁</div>
+            <h3 className="font-semibold text-white mb-2">Batch Processing</h3>
+            <p className="text-sm text-gray-400">Mehrere Playlists aus einer Textdatei (ein Link pro Zeile)</p>
           </div>
           <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-5 hover:border-purple-500/50 transition-colors">
             <div className="text-3xl mb-3">📂</div>
             <h3 className="font-semibold text-white mb-2">Auto-Organisation</h3>
-            <p className="text-sm text-gray-400">Erstellt automatisch Ordner benannt nach der Playlist</p>
+            <p className="text-sm text-gray-400">Ordner benannt nach der Playlist + Metadaten als JSON</p>
           </div>
         </div>
 
@@ -89,6 +93,7 @@ export default function App() {
             { id: 'overview' as const, label: '📋 Übersicht' },
             { id: 'install' as const, label: '⚙️ Installation' },
             { id: 'usage' as const, label: '🚀 Verwendung' },
+            { id: 'flac' as const, label: '🎵 FLAC Download' },
             { id: 'api' as const, label: '🔑 API & Auth' },
           ].map(tab => (
             <button
@@ -114,9 +119,10 @@ export default function App() {
                 <div className="space-y-3">
                   {[
                     { step: '1', title: 'Links eingeben', desc: 'Übergib eine Beatport-Playlist-URL oder eine .txt Datei mit mehreren Links' },
-                    { step: '2', title: 'Authentifizierung', desc: 'Das Programm loggt sich mit deinen Beatport-Credentials ein (OAuth2)' },
-                    { step: '3', title: 'Playlist parsen', desc: 'Alle Tracks der Playlist werden über die Beatport API abgerufen' },
-                    { step: '4', title: 'FLAC Download', desc: 'Tracks werden im FLAC-Format heruntergeladen und im Playlist-Ordner gespeichert' },
+                    { step: '2', title: 'OAuth2 Login', desc: 'Das Programm loggt sich mit deinen Beatport-Credentials ein (Professional Abo benötigt)' },
+                    { step: '3', title: 'Playlist parsen', desc: 'Alle Track-IDs werden über /catalog/playlists/{id}/tracks/ abgerufen' },
+                    { step: '4', title: 'FLAC Stream', desc: 'Jeder Track wird über /catalog/tracks/{id}/download/ im FLAC-Format gestreamt' },
+                    { step: '5', title: 'Speichern', desc: 'Dateien werden als .flac im Playlist-Ordner gespeichert (z.B. "001 - Artist - Track.flac")' },
                   ].map(item => (
                     <div key={item.step} className="flex gap-4 items-start">
                       <div className="w-8 h-8 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 text-sm font-bold shrink-0">
@@ -151,14 +157,14 @@ export default function App() {
               <div className="border-t border-gray-700 pt-6">
                 <h3 className="text-xl font-bold text-white mb-3">Features</h3>
                 <ul className="space-y-2 text-sm text-gray-300">
-                  <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> OAuth2-Authentifizierung mit Auto-Refresh</li>
+                  <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> FLAC Download (44.1 kHz verlustfrei) mit Professional Abo</li>
+                  <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> OAuth2-Authentifizierung mit Auto-Refresh (alle 10 Min)</li>
                   <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Pagination-Unterstützung (unbegrenzte Track-Anzahl)</li>
                   <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Rate-Limiting zum Schutz vor Sperren</li>
                   <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Resume-Funktion (überspringt bereits geladene Dateien)</li>
                   <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Metadaten-Export als JSON</li>
                   <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Fehlerprotokollierung für fehlgeschlagene Downloads</li>
                   <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Batch-Verarbeitung mehrerer Playlists</li>
-                  <li className="flex items-center gap-2"><span className="text-emerald-400">✓</span> Metadata-Only Modus (kein Login nötig)</li>
                 </ul>
               </div>
             </div>
@@ -310,6 +316,135 @@ python beatport_downloader.py playlists.txt \\
             </div>
           )}
 
+          {activeTab === 'flac' && (
+            <div className="space-y-6">
+              <div>
+                <h3 className="text-xl font-bold text-white mb-3">FLAC Download mit Streaming-Abo</h3>
+                <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-4 mb-4">
+                  <h4 className="text-emerald-400 font-medium mb-2">✓ Mit deinem Abo möglich</h4>
+                  <p className="text-sm text-gray-300">
+                    Mit einem <strong>Beatport Streaming Professional</strong> (€29.99/Monat) oder 
+                    <strong> Professional+</strong> (€34.99/Monat) Abo kannst du Tracks im 
+                    <strong> FLAC-Format (44.1 kHz verlustfrei)</strong> streamen und herunterladen.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-bold text-white mb-3">Abo-Vergleich</h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-700">
+                        <th className="text-left py-2 px-3 text-gray-400">Plan</th>
+                        <th className="text-left py-2 px-3 text-gray-400">Preis</th>
+                        <th className="text-left py-2 px-3 text-gray-400">Qualität</th>
+                        <th className="text-left py-2 px-3 text-gray-400">FLAC</th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-gray-300">
+                      <tr className="border-b border-gray-800">
+                        <td className="py-2 px-3">Essential</td>
+                        <td className="py-2 px-3">€9.99/Monat</td>
+                        <td className="py-2 px-3">128 kbps AAC</td>
+                        <td className="py-2 px-3 text-red-400">✗ Nein</td>
+                      </tr>
+                      <tr className="border-b border-gray-800">
+                        <td className="py-2 px-3">Advanced</td>
+                        <td className="py-2 px-3">€19.99/Monat</td>
+                        <td className="py-2 px-3">128 kbps AAC</td>
+                        <td className="py-2 px-3 text-red-400">✗ Nein</td>
+                      </tr>
+                      <tr className="border-b border-gray-800 bg-emerald-500/5">
+                        <td className="py-2 px-3 font-medium text-emerald-400">Professional</td>
+                        <td className="py-2 px-3">€29.99/Monat</td>
+                        <td className="py-2 px-3">256 kbps AAC + FLAC</td>
+                        <td className="py-2 px-3 text-emerald-400">✓ Ja</td>
+                      </tr>
+                      <tr className="bg-emerald-500/5">
+                        <td className="py-2 px-3 font-medium text-emerald-400">Professional+</td>
+                        <td className="py-2 px-3">€34.99/Monat</td>
+                        <td className="py-2 px-3">256 kbps AAC + FLAC</td>
+                        <td className="py-2 px-3 text-emerald-400">✓ Ja</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-bold text-white mb-3">Wie der FLAC-Download funktioniert</h3>
+                <div className="space-y-3">
+                  {[
+                    { step: '1', title: 'Login', desc: 'OAuth2-Authentifizierung mit deinen Beatport-Credentials' },
+                    { step: '2', title: 'Playlist parsen', desc: 'Alle Track-IDs aus der Playlist werden abgerufen' },
+                    { step: '3', title: 'FLAC-Stream', desc: 'Jeder Track wird über /catalog/tracks/{id}/download/ gestreamt' },
+                    { step: '4', title: 'Speichern', desc: 'Die FLAC-Dateien werden im Playlist-Ordner gespeichert' },
+                  ].map(item => (
+                    <div key={item.step} className="flex gap-4 items-start">
+                      <div className="w-8 h-8 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-400 text-sm font-bold shrink-0">
+                        {item.step}
+                      </div>
+                      <div>
+                        <h4 className="font-medium text-white">{item.title}</h4>
+                        <p className="text-sm text-gray-400">{item.desc}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-bold text-white mb-3">Verwendung</h3>
+                <CodeBlock id="flac-usage" code={`# Login-Daten setzen
+export BEATPORT_USERNAME="deine@email.de"
+export BEATPORT_PASSWORD="dein_passwort"
+
+# Playlist herunterladen (FLAC)
+python beatport_downloader.py https://www.beatport.com/playlist/my-playlist/123456
+
+# Mehrere Playlists
+python beatport_downloader.py playlists.txt --output ./meine_musik`} />
+              </div>
+
+              <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-4">
+                <h4 className="text-blue-400 font-medium mb-2">ℹ️ Hinweis</h4>
+                <p className="text-sm text-gray-300">
+                  Die heruntergeladenen FLAC-Dateien sind für den persönlichen Gebrauch im Rahmen deines 
+                  Streaming-Abos bestimmt. Das Programm verwendet die offizielle Beatport API und die 
+                  Download-Endpunkte, die in deinem Abo enthalten sind.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-xl font-bold text-white mb-3">Troubleshooting</h3>
+                <div className="space-y-3">
+                  <div className="bg-gray-900/50 border border-gray-700 rounded-lg p-4">
+                    <h4 className="text-yellow-400 font-medium text-sm mb-2">403 Forbidden Fehler</h4>
+                    <p className="text-xs text-gray-400">
+                      Prüfe ob dein Streaming-Abo aktiv ist und du die richtigen Login-Daten verwendest.
+                      Nur Professional/Professional+ Abos haben FLAC-Zugriff.
+                    </p>
+                  </div>
+                  <div className="bg-gray-900/50 border border-gray-700 rounded-lg p-4">
+                    <h4 className="text-yellow-400 font-medium text-sm mb-2">Token abgelaufen</h4>
+                    <p className="text-xs text-gray-400">
+                      Das Programm erneuert Tokens automatisch. Falls Probleme auftreten, starte das 
+                      Programm neu.
+                    </p>
+                  </div>
+                  <div className="bg-gray-900/50 border border-gray-700 rounded-lg p-4">
+                    <h4 className="text-yellow-400 font-medium text-sm mb-2">Datei zu klein</h4>
+                    <p className="text-xs text-gray-400">
+                      Wenn eine Datei kleiner als 1 KB ist, wird sie automatisch gelöscht. Das passiert 
+                      bei Tracks die nicht verfügbar sind.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'api' && (
             <div className="space-y-6">
               <div>
@@ -416,8 +551,8 @@ grant_type=authorization_code
 
         {/* Footer */}
         <footer className="mt-12 text-center text-sm text-gray-500 pb-8">
-          <p>Beatport Playlist Downloader • Nur für persönlichen Gebrauch mit gültiger Lizenz</p>
-          <p className="mt-1">Python 3.8+ • requests • Beatport API v4</p>
+          <p>Beatport Playlist Downloader • FLAC Download mit Streaming-Abo</p>
+          <p className="mt-1">Python 3.8+ • requests • Beatport API v4 • Nur für persönliche Nutzung</p>
         </footer>
       </main>
     </div>

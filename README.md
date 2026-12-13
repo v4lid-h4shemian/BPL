@@ -1,11 +1,13 @@
-# Beatport Playlist Downloader
+# Beatport Playlist Downloader (FLAC mit Streaming-Abo)
 
-Lädt Tracks von Beatport-Playlists im FLAC-Format herunter.
+Lädt Tracks von Beatport-Playlists im **FLAC-Format** (44.1 kHz verlustfrei) herunter.
+
+**Voraussetzung:** Aktives Beatport Streaming Professional oder Professional+ Abo (€29.99/€34.99 pro Monat).
 
 ## Installation
 
 ```bash
-pip install -r requirements.txt
+pip install requests
 ```
 
 ## Verwendung
@@ -33,39 +35,25 @@ Dann:
 python beatport_downloader.py playlists.txt
 ```
 
-### Mit Ausgabeordner
+### Mit Login-Daten
+
+```bash
+# Über Umgebungsvariablen (empfohlen)
+export BEATPORT_USERNAME="deine@email.de"
+export BEATPORT_PASSWORD="dein_passwort"
+python beatport_downloader.py playlists.txt
+
+# Oder über Parameter
+python beatport_downloader.py playlists.txt \
+  --username "deine@email.de" \
+  --password "dein_passwort"
+```
+
+### Custom Output-Verzeichnis
 
 ```bash
 python beatport_downloader.py playlists.txt --output ./meine_musik
 ```
-
-### Nur Metadaten (ohne Login)
-
-```bash
-python beatport_downloader.py playlists.txt --metadata-only
-```
-
-## Authentifizierung
-
-Für den Download von FLAC-Dateien werden Beatport-Login-Daten benötigt.
-
-### Über Umgebungsvariablen (empfohlen)
-
-```bash
-export BEATPORT_USERNAME="deine@email.de"
-export BEATPORT_PASSWORD="dein_passwort"
-python beatport_downloader.py playlists.txt
-```
-
-### Über Kommandozeilen-Parameter
-
-```bash
-python beatport_downloader.py playlists.txt --username "deine@email.de" --password "dein_passwort"
-```
-
-### Interaktiv
-
-Ohne gesetzte Variablen fragt das Programm nach den Login-Daten.
 
 ## Optionen
 
@@ -74,7 +62,6 @@ Ohne gesetzte Variablen fragt das Programm nach den Login-Daten.
 | `--output` | `-o` | Ausgabeverzeichnis (Standard: `.`) |
 | `--username` | `-u` | Beatport E-Mail |
 | `--password` | `-p` | Beatport Passwort |
-| `--metadata-only` | | Nur Metadaten abrufen |
 | `--delay` | | Verzögerung zwischen Downloads (Sekunden) |
 
 ## Ausgabe
@@ -82,9 +69,9 @@ Ohne gesetzte Variablen fragt das Programm nach den Login-Daten.
 Für jede Playlist wird ein Ordner mit dem Playlist-Namen erstellt:
 
 ```
-./meine_musik/
+./downloads/
 ├── Summer Vibes/
-│   ├── 001 - Artist - Track Name (Mix).flac
+│   ├── 001 - Artist - Track Name (Extended Mix).flac
 │   ├── 002 - Artist - Track Name.flac
 │   ├── ...
 │   ├── _playlist_metadata.json
@@ -94,15 +81,41 @@ Für jede Playlist wird ein Ordner mit dem Playlist-Namen erstellt:
     └── ...
 ```
 
-## Hinweise
+## Wie es funktioniert
 
-- Das Programm benötigt ein Beatport-Konto mit Download-Berechtigung (gekaufte Tracks oder Streaming-Abo)
-- Rate-Limiting ist eingebaut (1 Sekunde zwischen Downloads)
-- Bereits vorhandene Dateien werden übersprungen
-- Fehlgeschlagene Downloads werden in `_failed_downloads.json` protokolliert
+1. **Authentifizierung:** OAuth2-Login über die Beatport API v4
+2. **Playlist parsen:** Alle Tracks werden über `/catalog/playlists/{id}/tracks/` abgerufen
+3. **FLAC Download:** Jeder Track wird über `/catalog/tracks/{id}/download/` im FLAC-Format gestreamt
+4. **Organisation:** Dateien werden im Playlist-Ordner mit fortlaufender Nummerierung gespeichert
+
+## API-Endpunkte
+
+| Endpunkt | Zweck |
+|----------|-------|
+| `/auth/login/` | Session-Cookies holen |
+| `/auth/o/authorize/` | OAuth2 Code holen |
+| `/auth/o/token/` | Access/Refresh Token |
+| `/catalog/playlists/{id}/` | Playlist-Info |
+| `/catalog/playlists/{id}/tracks/` | Alle Tracks |
+| `/catalog/tracks/{id}/download/` | FLAC-Stream |
 
 ## Voraussetzungen
 
 - Python 3.8+
 - `requests` Bibliothek
-- Beatport-Konto (für FLAC-Downloads)
+- **Beatport Streaming Professional Abo** (€29.99/Monat) oder **Professional+** (€34.99/Monat)
+- Nur mit diesen Abos ist FLAC-Streaming (44.1 kHz verlustfrei) verfügbar
+
+## Hinweise
+
+- Rate-Limiting ist eingebaut (1 Sekunde zwischen Downloads)
+- Bereits vorhandene Dateien werden übersprungen
+- Fehlgeschlagene Downloads werden in `_failed_downloads.json` protokolliert
+- Token werden automatisch alle 10 Minuten erneuert
+- Die heruntergeladenen FLAC-Dateien sind für den persönlichen Gebrauch im Rahmen deines Streaming-Abos
+
+## Bekannte Probleme
+
+- Bei 403-Fehlern: Prüfe ob dein Streaming-Abo aktiv ist
+- Token-Expiry: Das Programm handled das automatisch
+- Große Playlists: Bei 100+ Tracks kann es länger dauern
