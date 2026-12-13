@@ -233,10 +233,19 @@ class BeatportPlaylist:
         """Ruft die Stream-URL für einen Track ab."""
         url = f"{self.BASE_URL}/catalog/tracks/{track_id}/stream/"
         
+        print(f"  [DEBUG] Request: GET {url}")
         response = self.session.get(url, headers=self.auth.get_headers())
+        
+        print(f"  [DEBUG] Status: {response.status_code}")
+        print(f"  [DEBUG] Content-Type: {response.headers.get('Content-Type', 'N/A')}")
+        print(f"  [DEBUG] Content-Length: {response.headers.get('Content-Length', 'N/A')}")
         
         if response.status_code == 403:
             print(f"  [!] Stream: Zugriff verweigert (403)")
+            try:
+                print(f"  [DEBUG] Response: {response.text[:500]}")
+            except:
+                pass
             return None
         
         if response.status_code == 401:
@@ -246,21 +255,29 @@ class BeatportPlaylist:
         if response.status_code != 200:
             print(f"  [!] Stream: Fehler {response.status_code}")
             try:
-                error_data = response.json()
-                print(f"      Detail: {error_data}")
+                print(f"  [DEBUG] Response: {response.text[:500]}")
             except:
                 pass
             return None
         
-        data = response.json()
-        stream_url = data.get("stream_url")
-        
-        if not stream_url:
-            print(f"  [!] Keine Stream-URL gefunden")
-            print(f"      Antwort: {json.dumps(data, indent=2)[:300]}")
+        # Prüfe ob es JSON ist
+        content_type = response.headers.get('Content-Type', '')
+        if 'application/json' in content_type:
+            data = response.json()
+            print(f"  [DEBUG] JSON Response: {json.dumps(data, indent=2)[:500]}")
+            
+            stream_url = data.get("stream_url")
+            
+            if not stream_url:
+                print(f"  [!] Keine Stream-URL gefunden")
+                return None
+            
+            return stream_url
+        else:
+            # Es ist keine JSON-Antwort, vielleicht direkt die Datei?
+            print(f"  [DEBUG] Keine JSON-Antwort, vielleicht direkter Stream?")
+            print(f"  [DEBUG] Response Preview: {response.text[:200]}")
             return None
-        
-        return stream_url
     
     def download_file(self, url: str, filepath: Path) -> bool:
         """Lädt eine Datei von einer URL herunter."""
