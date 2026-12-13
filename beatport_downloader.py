@@ -244,30 +244,48 @@ class BeatportPlaylist:
         
         return tracks
     
+    def get_stream_url(self, track_id: str) -> str:
+        """Ruft die Stream-URL für einen Track ab (für Streaming-Abo)."""
+        url = f"{self.BASE_URL}/catalog/tracks/{track_id}/stream/"
+        
+        response = self.session.get(url, headers=self.auth.get_headers())
+        
+        if response.status_code == 403:
+            print(f"  [!] Stream: Zugriff verweigert (403)")
+            return None
+        
+        if response.status_code != 200:
+            print(f"  [!] Stream: Fehler {response.status_code}")
+            return None
+        
+        data = response.json()
+        
+        # Debug: Zeige was die API zurückgibt
+        print(f"  [DEBUG] Stream-Antwort: {json.dumps(data, indent=2)[:200]}...")
+        
+        # Die Antwort enthält eine "stream_url"
+        stream_url = data.get("stream_url")
+        if not stream_url:
+            print(f"  [!] Keine Stream-URL in Antwort gefunden")
+            return None
+        
+        return stream_url
+    
     def get_download_url(self, track_id: str, quality: str = "lossless") -> str:
-        """Ruft die Download-URL für einen Track ab."""
+        """Ruft die Download-URL für einen Track ab (für gekaufte Tracks)."""
         url = f"{self.BASE_URL}/catalog/tracks/{track_id}/download/"
         params = {"quality": quality}
         
         response = self.session.get(url, headers=self.auth.get_headers(), params=params)
         
         if response.status_code == 403:
-            print(f"  [!] Zugriff verweigert (403). Prüfe dein Streaming-Abo.")
             return None
         
         if response.status_code != 200:
-            print(f"  [!] Fehler beim Abrufen der Download-URL: {response.status_code}")
             return None
         
         data = response.json()
-        
-        # Die Antwort enthält eine "location" URL
         location = data.get("location")
-        if not location:
-            print(f"  [!] Keine Download-URL in Antwort gefunden")
-            print(f"      Antwort: {json.dumps(data, indent=2)}")
-            return None
-        
         return location
     
     def download_file(self, url: str, filepath: Path) -> bool:
@@ -319,8 +337,14 @@ class BeatportPlaylist:
         
         print(f"  [↓] Lade FLAC: {filename}")
         
-        # Download-URL abrufen
-        download_url = self.get_download_url(track_id, quality="lossless")
+        # Zuerst Stream-URL versuchen (für Streaming-Abo)
+        download_url = self.get_stream_url(track_id)
+        
+        # Fallback: Download-URL versuchen (für gekaufte Tracks)
+        if not download_url:
+            print(f"  [*] Stream nicht verfügbar, versuche Download...")
+            download_url = self.get_download_url(track_id, quality="lossless")
+        
         if not download_url:
             return False
         
