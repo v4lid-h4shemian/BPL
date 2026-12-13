@@ -1,0 +1,4 @@
+# Beatport Playlist Links
+# Ein Link pro Zeile, Kommentare beginnen mit #
+
+https://www.beatport.com/playlist/example-playlist/123456
