@@ -11,15 +11,6 @@ Verwendung:
 Beispiele:
     python beatport_downloader.py https://www.beatport.com/playlist/my-playlist/123456
     python beatport_downloader.py playlists.txt
-
-Die Datei playlists.txt enthält einen Link pro Zeile.
-
-Authentifizierung:
-    Das Programm benötigt Beatport-Login-Daten (E-Mail und Passwort).
-    Diese können über Umgebungsvariablen oder interaktiv eingegeben werden:
-    
-    export BEATPORT_USERNAME="deine@email.de"
-    export BEATPORT_PASSWORD="dein_passwort"
 """
 
 import os
@@ -88,7 +79,7 @@ class BeatportAuth:
             )
             
             if login_response.status_code == 403:
-                raise Exception("Ungültige Login-Daten. Bitte überprüfe Username und Passwort.")
+                raise Exception("Ungültige Login-Daten.")
             login_response.raise_for_status()
             
             print("[*] Autorisiere OAuth2...")
@@ -100,10 +91,7 @@ class BeatportAuth:
                 f"&redirect_uri={redirect_uri}"
             )
             
-            auth_response = self.session.get(
-                auth_url,
-                allow_redirects=False
-            )
+            auth_response = self.session.get(auth_url, allow_redirects=False)
             
             if auth_response.status_code in (301, 302):
                 location = auth_response.headers.get("Location", "")
@@ -111,9 +99,9 @@ class BeatportAuth:
                 if code_match:
                     code = code_match.group(1)
                 else:
-                    raise Exception(f"Auth-Code nicht gefunden in Location: {location}")
+                    raise Exception(f"Auth-Code nicht gefunden")
             else:
-                raise Exception(f"Unerwarteter Status bei Autorisierung: {auth_response.status_code}")
+                raise Exception(f"Unerwarteter Status: {auth_response.status_code}")
             
             print("[*] Tausche Code gegen Tokens...")
             token_response = self.session.post(
@@ -141,7 +129,7 @@ class BeatportAuth:
             return False
     
     def refresh(self) -> bool:
-        """Erneuert das Access Token mit dem Refresh Token."""
+        """Erneuert das Access Token."""
         if not self.refresh_token:
             return False
         
@@ -181,7 +169,7 @@ class BeatportAuth:
     def get_headers(self) -> dict:
         """Gibt die Auth-Header zurück."""
         if not self.access_token:
-            raise Exception("Nicht authentifiziert. Bitte zuerst login() aufrufen.")
+            raise Exception("Nicht authentifiziert.")
         
         self.ensure_valid_token()
         
@@ -207,20 +195,15 @@ class BeatportPlaylist:
         
         if 'playlist' in path_parts:
             idx = path_parts.index('playlist')
-            if idx + 1 < len(path_parts):
-                potential_id = path_parts[-1]
-                if potential_id.isdigit():
-                    return potential_id
-                if len(path_parts) > idx + 1:
-                    for part in reversed(path_parts[idx+1:]):
-                        if part.isdigit():
-                            return part
+            for part in reversed(path_parts[idx+1:]):
+                if part.isdigit():
+                    return part
         
         match = re.search(r'/(\d+)(?:\?|$)', url)
         if match:
             return match.group(1)
         
-        raise ValueError(f"Konnte keine Playlist-ID aus URL extrahieren: {url}")
+        raise ValueError(f"Konnte keine Playlist-ID extrahieren: {url}")
     
     def get_playlist_info(self, playlist_id: str) -> dict:
         """Ruft die Playlist-Informationen ab."""
@@ -230,7 +213,7 @@ class BeatportPlaylist:
         return response.json()
     
     def get_playlist_tracks(self, playlist_id: str, per_page: int = 100) -> list:
-        """Ruft alle Tracks einer Playlist ab (mit Pagination)."""
+        """Ruft alle Tracks einer Playlist ab."""
         tracks = []
         page = 1
         
@@ -243,7 +226,13 @@ class BeatportPlaylist:
             
             data = response.json()
             results = data.get("results", [])
-            tracks.extend(results)
+            
+            # Track-Daten aus PlaylistItem extrahieren
+            for item in results:
+                if isinstance(item, dict) and "track" in item:
+                    tracks.append(item["track"])
+                elif isinstance(item, dict):
+                    tracks.append(item)
             
             print(f"  [+] Seite {page}: {len(results)} Tracks geladen (Gesamt: {len(tracks)})")
             
@@ -255,34 +244,63 @@ class BeatportPlaylist:
         
         return tracks
     
-    def download_track_flac(self, track_id: str, filepath: Path) -> bool:
-        """Lädt einen Track im FLAC-Format über den Download-Endpunkt herunter."""
-        # Verwende den /download/ Endpunkt der die rohe Datei streamt
-        url = f"{self.BASE_URL}/catalog/tracks/{track_id}/download/"
+    def get_stream_url(self, track_id: str) -> str:
+        """Ruft die Stream-URL für einen Track ab (für Streaming-Abo)."""
+        url = f"{self.BASE_URL}/catalog/tracks/{track_id}/stream/"
         
+        response = self.session.get(url, headers=self.auth.get_headers())
+        
+        if response.status_code == 403:
+            print(f"  [!] Stream: Zugriff verweigert (403)")
+            return None
+        
+        if response.status_code != 200:
+            print(f"  [!] Stream: Fehler {response.status_code}")
+            return None
+        
+        data = response.json()
+        
+        # Debug: Zeige was die API zurückgibt
+        print(f"  [DEBUG] Stream-Antwort: {json.dumps(data, indent=2)[:200]}...")
+        
+        # Die Antwort enthält eine "stream_url"
+        stream_url = data.get("stream_url")
+        if not stream_url:
+            print(f"  [!] Keine Stream-URL in Antwort gefunden")
+            return None
+        
+        return stream_url
+    
+    def get_download_url(self, track_id: str, quality: str = "lossless") -> str:
+        """Ruft die Download-URL für einen Track ab (für gekaufte Tracks)."""
+        url = f"{self.BASE_URL}/catalog/tracks/{track_id}/download/"
+        params = {"quality": quality}
+        
+        response = self.session.get(url, headers=self.auth.get_headers(), params=params)
+        
+        if response.status_code == 403:
+            return None
+        
+        if response.status_code != 200:
+            return None
+        
+        data = response.json()
+        location = data.get("location")
+        return location
+    
+    def download_file(self, url: str, filepath: Path) -> bool:
+        """Lädt eine Datei von einer URL herunter."""
         try:
-            response = self.session.get(
-                url,
-                headers=self.auth.get_headers(),
-                stream=True
-            )
-            
-            if response.status_code == 403:
-                print(f"  [!] Zugriff verweigert (403). Möglicherweise kein aktives Streaming-Abo?")
-                return False
-            
+            response = self.session.get(url, stream=True)
             response.raise_for_status()
-            
-            # Prüfe Content-Type
-            content_type = response.headers.get("Content-Type", "")
             
             with open(filepath, 'wb') as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     f.write(chunk)
             
             file_size = filepath.stat().st_size
-            if file_size < 1000:  # Zu klein, wahrscheinlich kein echter Track
-                print(f"  [!] Datei zu klein ({file_size} Bytes), wahrscheinlich kein gültiger Track")
+            if file_size < 1000:
+                print(f"  [!] Datei zu klein ({file_size} Bytes)")
                 filepath.unlink()
                 return False
             
@@ -314,12 +332,24 @@ class BeatportPlaylist:
         filepath = output_dir / filename
         
         if filepath.exists():
-            print(f"  [~] Übersprungen (bereits vorhanden): {filename}")
+            print(f"  [~] Übersprungen: {filename}")
             return True
         
-        print(f"  [↓] Lade FLAC herunter: {filename}")
+        print(f"  [↓] Lade FLAC: {filename}")
         
-        if self.download_track_flac(track_id, filepath):
+        # Zuerst Stream-URL versuchen (für Streaming-Abo)
+        download_url = self.get_stream_url(track_id)
+        
+        # Fallback: Download-URL versuchen (für gekaufte Tracks)
+        if not download_url:
+            print(f"  [*] Stream nicht verfügbar, versuche Download...")
+            download_url = self.get_download_url(track_id, quality="lossless")
+        
+        if not download_url:
+            return False
+        
+        # Datei herunterladen
+        if self.download_file(download_url, filepath):
             file_size = filepath.stat().st_size
             print(f"  [✓] Gespeichert: {filename} ({file_size / 1024 / 1024:.1f} MB)")
             return True
@@ -341,7 +371,7 @@ class BeatportPlaylist:
         try:
             playlist_info = self.get_playlist_info(playlist_id)
         except Exception as e:
-            print(f"[-] Fehler beim Abrufen der Playlist: {e}")
+            print(f"[-] Fehler: {e}")
             return {"success": False, "error": str(e)}
         
         playlist_name = playlist_info.get("name", f"playlist_{playlist_id}")
@@ -357,7 +387,7 @@ class BeatportPlaylist:
         try:
             tracks = self.get_playlist_tracks(playlist_id)
         except Exception as e:
-            print(f"[-] Fehler beim Abrufen der Tracks: {e}")
+            print(f"[-] Fehler: {e}")
             return {"success": False, "error": str(e)}
         
         print(f"[+] {len(tracks)} Tracks gefunden")
@@ -372,7 +402,7 @@ class BeatportPlaylist:
             }, f, indent=2, ensure_ascii=False)
         print(f"[+] Metadaten gespeichert: {metadata_file}")
         
-        print(f"\n[*] Starte Download von {len(tracks)} Tracks im FLAC-Format...")
+        print(f"\n[*] Starte Download von {len(tracks)} Tracks (FLAC)...")
         successful = 0
         failed = 0
         failed_tracks = []
@@ -439,12 +469,12 @@ def read_links(input_arg: str) -> list:
     if input_arg.startswith("http://") or input_arg.startswith("https://"):
         return [input_arg]
     
-    raise ValueError(f"Ungültige Eingabe: {input_arg}. Erwartet eine URL oder Dateipfad.")
+    raise ValueError(f"Ungültige Eingabe: {input_arg}")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Beatport Playlist Downloader (FLAC) - Lädt Tracks von Beatport-Playlists im FLAC-Format",
+        description="Beatport Playlist Downloader (FLAC)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Beispiele:
@@ -452,44 +482,17 @@ Beispiele:
   %(prog)s playlists.txt
   %(prog)s --output ./music playlists.txt
   
-Umgebungsvariablen:
-  BEATPORT_USERNAME  Beatport E-Mail-Adresse
-  BEATPORT_PASSWORD  Beatport Passwort
-  
 Voraussetzungen:
   - Beatport Streaming Professional oder Professional+ Abo
   - Gültige Login-Daten
-  
-Das Programm lädt die Tracks über die Beatport API im FLAC-Format
-(44.1 kHz verlustfrei) herunter, die in deinem Streaming-Abo enthalten sind.
         """
     )
     
-    parser.add_argument(
-        "input",
-        help="Beatport-Playlist-URL oder Pfad zu einer Textdatei mit Links (ein Link pro Zeile)"
-    )
-    parser.add_argument(
-        "--output", "-o",
-        default=".",
-        help="Ausgabeverzeichnis (Standard: aktuelles Verzeichnis)"
-    )
-    parser.add_argument(
-        "--username", "-u",
-        default=os.environ.get("BEATPORT_USERNAME"),
-        help="Beatport Username/E-Mail (oder BEATPORT_USERNAME Umgebungsvariable)"
-    )
-    parser.add_argument(
-        "--password", "-p",
-        default=os.environ.get("BEATPORT_PASSWORD"),
-        help="Beatport Passwort (oder BEATPORT_PASSWORD Umgebungsvariable)"
-    )
-    parser.add_argument(
-        "--delay",
-        type=float,
-        default=1.0,
-        help="Verzögerung zwischen Downloads in Sekunden (Standard: 1.0)"
-    )
+    parser.add_argument("input", help="Beatport-Playlist-URL oder Textdatei mit Links")
+    parser.add_argument("--output", "-o", default=".", help="Ausgabeverzeichnis")
+    parser.add_argument("--username", "-u", default=os.environ.get("BEATPORT_USERNAME"), help="Beatport E-Mail")
+    parser.add_argument("--password", "-p", default=os.environ.get("BEATPORT_PASSWORD"), help="Beatport Passwort")
+    parser.add_argument("--delay", type=float, default=1.0, help="Verzögerung zwischen Downloads")
     
     args = parser.parse_args()
     
@@ -511,9 +514,6 @@ Das Programm lädt die Tracks über die Beatport API im FLAC-Format
     
     if not username or not password:
         print("\n[!] Beatport Login-Daten benötigt.")
-        print("    Setze BEATPORT_USERNAME und BEATPORT_PASSWORD Umgebungsvariablen")
-        print("    oder verwende --username und --password Parameter.")
-        print()
         username = input("Beatport E-Mail: ").strip()
         password = input("Beatport Passwort: ").strip()
     
@@ -523,7 +523,7 @@ Das Programm lädt die Tracks über die Beatport API im FLAC-Format
             print("[-] Authentifizierung fehlgeschlagen!")
             sys.exit(1)
     else:
-        print("[-] Keine Login-Daten angegeben!")
+        print("[-] Keine Login-Daten!")
         sys.exit(1)
     
     playlist = BeatportPlaylist(auth)
@@ -539,11 +539,7 @@ Das Programm lädt die Tracks über die Beatport API im FLAC-Format
             results.append({"url": link, **result})
         except Exception as e:
             print(f"[-] Fehler: {e}")
-            results.append({
-                "url": link,
-                "error": str(e),
-                "status": "failed"
-            })
+            results.append({"url": link, "error": str(e), "status": "failed"})
         
         if i < len(links):
             time.sleep(args.delay * 2)
