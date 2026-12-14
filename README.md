@@ -12,6 +12,27 @@ pip install requests
 
 ## Verwendung
 
+### Login-Daten konfigurieren
+
+Erstelle eine `credentials` Datei im Projektverzeichnis:
+
+```
+username: deine@email.de
+password: dein_passwort
+```
+
+Alternativ werden auch diese Formate unterstützt:
+- `username=deine@email.de`
+- `password=dein_passwort`
+- Oder einfach zwei Zeilen (erste = username, zweite = password)
+
+Die Datei wird automatisch an folgenden Orten gesucht:
+1. `./credentials` (aktuelles Verzeichnis)
+2. `./credentials.txt` (aktuelles Verzeichnis)
+3. `~/.beatport_credentials` (Home-Verzeichnis)
+
+Falls keine Datei gefunden wird, fragt das Programm interaktiv nach den Login-Daten.
+
 ### Einzelne Playlist herunterladen
 
 ```bash
