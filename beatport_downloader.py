@@ -200,6 +200,26 @@ class BeatportDownloader:
         print(f"\n[-] Alle {max_retries} Versuche fehlgeschlagen")
         return False
 
+def read_urls_from_file(file_path):
+    """Liest URLs aus einer Textdatei (eine pro Zeile)"""
+    urls = []
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            for line_num, line in enumerate(f, 1):
+                line = line.strip()
+                # Ignoriere leere Zeilen und Kommentare
+                if line and not line.startswith('#'):
+                    # Prüfe ob es eine URL ist
+                    if line.startswith('http://') or line.startswith('https://'):
+                        urls.append(line)
+                    else:
+                        print(f"[!] Zeile {line_num}: Ungültige URL ignoriert: {line}")
+        
+        return urls
+    except Exception as e:
+        print(f"[-] Fehler beim Lesen der Datei: {e}")
+        return []
+
 def main():
     print("="*60)
     print("Beatport Playlist Downloader v1.1 - Stable")
@@ -207,12 +227,32 @@ def main():
     
     if len(sys.argv) < 2:
         print("\nVerwendung:")
-        print("  python beatport_downloader.py <playlist_url>")
-        print("\nBeispiel:")
+        print("  python beatport_downloader.py <playlist_url_oder_datei>")
+        print("\nBeispiele:")
         print("  python beatport_downloader.py https://www.beatport.com/playlist/my-playlist/123456")
+        print("  python beatport_downloader.py playlists.txt")
+        print("\nDatei-Format (playlists.txt):")
+        print("  https://www.beatport.com/playlist/playlist1/123")
+        print("  https://www.beatport.com/playlist/playlist2/456")
+        print("  # Kommentare mit # sind erlaubt")
         sys.exit(1)
     
-    url = sys.argv[1]
+    input_arg = sys.argv[1]
+    
+    # Prüfe ob es eine Datei ist
+    urls = []
+    if os.path.isfile(input_arg):
+        print(f"\n[*] Lese URLs aus Datei: {input_arg}")
+        urls = read_urls_from_file(input_arg)
+        
+        if not urls:
+            print("[-] Keine gültigen URLs in der Datei gefunden!")
+            sys.exit(1)
+        
+        print(f"[+] {len(urls)} Playlist(s) gefunden")
+    else:
+        # Einzelne URL
+        urls = [input_arg]
     
     # Login-Daten
     print("\n" + "="*60)
@@ -241,24 +281,57 @@ def main():
     # Downloader starten
     downloader = BeatportDownloader()
     
+    # Alle Playlists verarbeiten
+    total = len(urls)
+    successful = 0
+    failed = 0
+    failed_urls = []
+    
     try:
-        success = downloader.download_playlist(url, username, password, str(output_dir))
+        for i, url in enumerate(urls, 1):
+            print(f"\n{'='*60}")
+            print(f"Playlist {i}/{total}")
+            print(f"{'='*60}")
+            
+            success = downloader.download_playlist(url, username, password, str(output_dir))
+            
+            if success:
+                successful += 1
+            else:
+                failed += 1
+                failed_urls.append(url)
+            
+            # Pause zwischen Downloads
+            if i < total:
+                print(f"\n[*] Warte 5 Sekunden vor nächster Playlist...")
+                time.sleep(5)
         
-        if success:
-            print(f"\n{'='*60}")
-            print("[+] Fertig!")
-            print(f"{'='*60}")
-            print(f"\nDownloads: {output_dir}")
-            sys.exit(0)
-        else:
-            print(f"\n{'='*60}")
-            print("[-] Fehlgeschlagen")
-            print(f"{'='*60}")
+        # Zusammenfassung
+        print(f"\n{'='*60}")
+        print("ZUSAMMENFASSUNG")
+        print(f"{'='*60}")
+        print(f"Playlists gesamt: {total}")
+        print(f"Erfolgreich: {successful}")
+        print(f"Fehlgeschlagen: {failed}")
+        
+        if failed_urls:
+            print(f"\nFehlgeschlagene Playlists:")
+            for url in failed_urls:
+                print(f"  - {url}")
+        
+        if successful > 0:
+            print(f"\n[+] Downloads: {output_dir}")
+        
+        if failed > 0:
             print(f"\n[!] Prüfe die Error-Logs in: {downloader.work_dir}")
             sys.exit(1)
+        else:
+            print(f"\n[+] Alle Playlists erfolgreich heruntergeladen!")
+            sys.exit(0)
     
     except KeyboardInterrupt:
         print("\n\n[!] Abbruch durch Benutzer")
+        print(f"\n[!] Bereits heruntergeladen: {successful}/{total}")
         sys.exit(130)
     
     except Exception as e:
