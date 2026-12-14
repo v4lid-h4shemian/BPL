@@ -26,20 +26,36 @@ class BeatportDownloader:
         
         self.process = None
         self.running = True
+        self._signal_handled = False
         
         # Signal Handler für graceful shutdown
         signal.signal(signal.SIGINT, self.signal_handler)
         signal.signal(signal.SIGTERM, self.signal_handler)
     
     def signal_handler(self, signum, frame):
-        """Handler für Ctrl+C"""
+        """Handler für Ctrl+C - nur einmal ausführen"""
+        if self._signal_handled:
+            # Zweites Ctrl+C = sofort beenden
+            print("\n[!] Sofortiges Beenden...")
+            os._exit(130)
+        
+        self._signal_handled = True
         print("\n\n[!] Unterbrechung erkannt...")
         self.running = False
+        
         if self.process:
             print("[*] Beende Download-Prozess...")
-            self.process.terminate()
-            time.sleep(1)
-        sys.exit(0)
+            try:
+                self.process.terminate()
+                self.process.wait(timeout=3)
+            except:
+                try:
+                    self.process.kill()
+                except:
+                    pass
+        
+        print(f"\n[!] Abbruch.")
+        sys.exit(130)
     
     def download_beatportdl(self, max_retries=3):
         """Lädt beatportdl herunter mit Retry-Logik"""
@@ -134,9 +150,11 @@ class BeatportDownloader:
                 cmd = [str(self.beatportdl_path), url]
                 
                 # Prozess im Arbeitsverzeichnis starten
+                # stdin=DEVNULL damit beatportdl nicht auf Input wartet
                 self.process = subprocess.Popen(
                     cmd,
                     cwd=str(self.work_dir),
+                    stdin=subprocess.DEVNULL,  # Kein Input möglich
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
@@ -154,7 +172,13 @@ class BeatportDownloader:
                     print(line, end='')
                     output_lines.append(line)
                 
-                self.process.wait(timeout=3600)  # 1 Stunde Timeout
+                # Warte auf Abschluss mit Timeout
+                try:
+                    self.process.wait(timeout=3600)  # 1 Stunde Timeout
+                except subprocess.TimeoutExpired:
+                    print(f"\n[-] Timeout nach 1 Stunde")
+                    self.process.terminate()
+                    return False
                 
                 if self.process.returncode == 0:
                     return True
