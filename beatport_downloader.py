@@ -220,6 +220,77 @@ def read_urls_from_file(file_path):
         print(f"[-] Fehler beim Lesen der Datei: {e}")
         return []
 
+def read_credentials():
+    """Liest Login-Daten aus credentials Datei, Umgebungsvariablen oder interaktiv"""
+    username = None
+    password = None
+    
+    # 1. Versuche credentials Datei zu lesen
+    credentials_paths = [
+        Path.cwd() / "credentials",
+        Path.cwd() / "credentials.txt",
+        Path.home() / ".beatport_credentials",
+    ]
+    
+    for cred_path in credentials_paths:
+        if cred_path.exists():
+            print(f"[*] Lese Login-Daten aus: {cred_path}")
+            try:
+                with open(cred_path, 'r', encoding='utf-8') as f:
+                    lines = f.readlines()
+                    
+                    # Format 1: key=value oder key: value
+                    for line in lines:
+                        line = line.strip()
+                        if not line or line.startswith('#'):
+                            continue
+                        
+                        # Prüfe auf username/password Pattern
+                        if ':' in line or '=' in line:
+                            separator = ':' if ':' in line else '='
+                            key, value = line.split(separator, 1)
+                            key = key.strip().lower()
+                            value = value.strip().strip('"').strip("'")
+                            
+                            if key == 'username':
+                                username = value
+                            elif key == 'password':
+                                password = value
+                        # Format 2: Einfach zwei Zeilen (erste = username, zweite = password)
+                        elif username is None:
+                            username = line
+                        elif password is None:
+                            password = line
+                    
+                    if username and password:
+                        print(f"[+] Login-Daten geladen (Username: {username})")
+                        return username, password
+                    else:
+                        print(f"[!] Unvollständige credentials Datei")
+                        
+            except Exception as e:
+                print(f"[!] Fehler beim Lesen der credentials Datei: {e}")
+            break
+    
+    # 2. Fallback: Umgebungsvariablen
+    username = os.environ.get("BEATPORT_USERNAME")
+    password = os.environ.get("BEATPORT_PASSWORD")
+    
+    if username and password:
+        print(f"[+] Login-Daten aus Umgebungsvariablen geladen")
+        return username, password
+    
+    # 3. Fallback: Interaktive Eingabe
+    print("\n[*] Keine credentials Datei gefunden")
+    print("[*] Erstelle credentials Datei mit:")
+    print("    username: deine@email.de")
+    print("    password: dein_passwort")
+    
+    username = input("\nBeatport E-Mail: ").strip()
+    password = input("Beatport Passwort: ").strip()
+    
+    return username, password
+
 def main():
     print("="*60)
     print("Beatport Playlist Downloader v1.1 - Stable")
@@ -259,14 +330,7 @@ def main():
     print("Login-Daten")
     print("="*60)
     
-    username = os.environ.get("BEATPORT_USERNAME")
-    password = os.environ.get("BEATPORT_PASSWORD")
-    
-    if not username:
-        username = input("\nBeatport E-Mail: ").strip()
-    
-    if not password:
-        password = input("Beatport Passwort: ").strip()
+    username, password = read_credentials()
     
     if not username or not password:
         print("[-] Login-Daten fehlen!")
