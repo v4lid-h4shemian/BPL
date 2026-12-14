@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """
-Beatport Playlist Downloader - Automatische beatportdl Integration
-Lädt beatportdl automatisch herunter und verwendet es für Downloads
+Beatport Playlist Downloader - Einfache beatportdl Integration
 """
 
 import os
 import sys
-import json
-import time
 import requests
 import subprocess
 import platform
@@ -16,145 +13,80 @@ from pathlib import Path
 class BeatportDownloader:
     def __init__(self):
         self.system = platform.system().lower()
-        self.arch = platform.machine().lower()
-        self.beatportdl_path = None
         self.config_dir = Path.home() / ".beatport_downloader"
         self.config_dir.mkdir(exist_ok=True)
-    
-    def get_beatportdl_url(self):
-        """Gibt die Download-URL für beatportdl basierend auf dem System zurück"""
-        base_url = "https://github.com/unspok3n/beatportdl/releases/latest/download"
-        
-        if self.system == "windows":
-            if "arm" in self.arch:
-                return f"{base_url}/beatportdl-windows-arm64.exe"
-            return f"{base_url}/beatportdl-windows-amd64.exe"
-        elif self.system == "darwin":  # macOS
-            if "arm" in self.arch:
-                return f"{base_url}/beatportdl-darwin-arm64"
-            return f"{base_url}/beatportdl-darwin-amd64"
-        elif self.system == "linux":
-            if "arm" in self.arch:
-                return f"{base_url}/beatportdl-linux-arm64"
-            return f"{base_url}/beatportdl-linux-amd64"
-        else:
-            raise Exception(f"Nicht unterstütztes System: {self.system}")
+        self.beatportdl_path = self.config_dir / ("beatportdl.exe" if self.system == "windows" else "beatportdl")
     
     def download_beatportdl(self):
         """Lädt beatportdl herunter"""
-        url = self.get_beatportdl_url()
-        
-        if self.system == "windows":
-            filename = "beatportdl.exe"
-        else:
-            filename = "beatportdl"
-        
-        self.beatportdl_path = self.config_dir / filename
-        
         if self.beatportdl_path.exists():
-            print(f"[+] beatportdl bereits vorhanden: {self.beatportdl_path}")
+            print(f"[+] beatportdl bereits vorhanden")
             return True
         
-        print(f"[*] Lade beatportdl herunter...")
-        print(f"    URL: {url}")
+        # Download URL basierend auf System
+        base_url = "https://github.com/unspok3n/beatportdl/releases/latest/download"
+        if self.system == "windows":
+            url = f"{base_url}/beatportdl-windows-amd64.exe"
+        elif self.system == "darwin":
+            arch = platform.machine()
+            url = f"{base_url}/beatportdl-darwin-{'arm64' if 'arm' in arch else 'amd64'}"
+        else:  # linux
+            arch = platform.machine()
+            url = f"{base_url}/beatportdl-linux-{'arm64' if 'arm' in arch else 'amd64'}"
         
+        print(f"[*] Lade beatportdl herunter...")
         try:
             response = requests.get(url, stream=True, timeout=120)
             response.raise_for_status()
             
-            total_size = int(response.headers.get('content-length', 0))
-            downloaded = 0
-            
             with open(self.beatportdl_path, 'wb') as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     f.write(chunk)
-                    downloaded += len(chunk)
-                    if total_size > 0:
-                        percent = (downloaded / total_size) * 100
-                        print(f"\r    Fortschritt: {percent:.1f}%", end='', flush=True)
-            
-            print()  # Neue Zeile
             
             # Ausführbar machen (Linux/macOS)
             if self.system != "windows":
                 os.chmod(self.beatportdl_path, 0o755)
             
-            print(f"[+] beatportdl heruntergeladen: {self.beatportdl_path}")
+            print(f"[+] Download erfolgreich")
             return True
             
         except Exception as e:
-            print(f"\n[-] Download fehlgeschlagen: {e}")
+            print(f"[-] Download fehlgeschlagen: {e}")
             return False
     
     def create_config(self, username, password, output_dir):
         """Erstellt die beatportdl Konfigurationsdatei"""
-        config = {
-            "username": username,
-            "password": password,
-            "quality": "lossless",
-            "show_progress": True,
-            "write_error_log": True,
-            "max_download_workers": 5,
-            "max_global_workers": 5,
-            "downloads_directory": str(output_dir),
-            "sort_by_context": True,
-            "sort_by_label": False,
-            "force_release_directories": False,
-            "track_exists": "skip",
-            "track_number_padding": 2,
-            "cover_size": "1400x1400",
-            "keep_cover": True,
-            "fix_tags": True,
-            "tag_mappings": {
-                "flac": {
-                    "track_name": "TITLE",
-                    "track_artists": "ARTIST",
-                    "track_number": "TRACKNUMBER",
-                    "track_subgenre_or_genre": "GENRE",
-                    "track_key": "KEY",
-                    "track_bpm": "BPM",
-                    "track_isrc": "ISRC",
-                    "release_name": "ALBUM",
-                    "release_artists": "ALBUMARTIST",
-                    "release_date": "DATE",
-                    "release_track_count": "TOTALTRACKS",
-                    "release_catalog_number": "CATALOGNUMBER",
-                    "release_label": "LABEL"
-                }
-            },
-            "track_file_template": "{number}. {artists} - {name} ({mix_name})",
-            "playlist_directory_template": "{name}",
-            "artists_limit": 3,
-            "artists_short_form": "VA",
-            "key_system": "standard-short"
-        }
-        
         config_path = self.config_dir / "beatportdl-config.yml"
         
-        # YAML Format (einfache Implementierung)
+        # YAML mit korrekter Formatierung
+        config_content = f"""username: {username}
+password: {password}
+quality: lossless
+show_progress: true
+write_error_log: true
+max_download_workers: 5
+max_global_workers: 5
+downloads_directory: {output_dir}
+sort_by_context: true
+sort_by_label: false
+force_release_directories: false
+track_exists: skip
+track_number_padding: 2
+cover_size: 1400x1400
+keep_cover: true
+fix_tags: true
+track_file_template: "{{number}}. {{artists}} - {{name}} ({{mix_name}})"
+playlist_directory_template: "{{name}}"
+artists_limit: 3
+artists_short_form: VA
+key_system: standard-short
+"""
+        
         with open(config_path, 'w', encoding='utf-8') as f:
-            f.write(self.dict_to_yaml(config))
+            f.write(config_content)
         
-        print(f"[+] Konfiguration erstellt: {config_path}")
+        print(f"[+] Konfiguration erstellt")
         return config_path
-    
-    def dict_to_yaml(self, data, indent=0):
-        """Konvertiert dict zu YAML"""
-        yaml_str = ""
-        for key, value in data.items():
-            yaml_str += "  " * indent + f"{key}: "
-            
-            if isinstance(value, dict):
-                yaml_str += "\n"
-                yaml_str += self.dict_to_yaml(value, indent + 1)
-            elif isinstance(value, bool):
-                yaml_str += "true\n" if value else "false\n"
-            elif isinstance(value, str):
-                yaml_str += f'"{value}"\n'
-            else:
-                yaml_str += f"{value}\n"
-        
-        return yaml_str
     
     def download_playlist(self, url, username, password, output_dir):
         """Lädt eine Playlist herunter"""
@@ -168,17 +100,11 @@ class BeatportDownloader:
         # beatportdl ausführen
         print(f"\n[*] Starte Download...")
         print(f"    Playlist: {url}")
-        print(f"    Ausgabe: {output_dir}")
+        print(f"    Ausgabe: {output_dir}\n")
         
         try:
             # beatportdl mit URL als Argument
-            cmd = [
-                str(self.beatportdl_path),
-                "-config", str(config_path),
-                url
-            ]
-            
-            print(f"\n[*] Befehl: {' '.join(cmd)}\n")
+            cmd = [str(self.beatportdl_path), "-config", str(config_path), url]
             
             # Prozess starten
             process = subprocess.Popen(
@@ -204,7 +130,7 @@ class BeatportDownloader:
                 return False
                 
         except Exception as e:
-            print(f"\n[-] Fehler beim Ausführen: {e}")
+            print(f"\n[-] Fehler: {e}")
             return False
 
 def main():
@@ -254,10 +180,10 @@ def main():
         print(f"\n{'='*60}")
         print("[+] Fertig!")
         print(f"{'='*60}")
-        print(f"\nDownloads befinden sich in: {output_dir}")
+        print(f"\nDownloads: {output_dir}")
     else:
         print(f"\n{'='*60}")
-        print("[-] Download fehlgeschlagen")
+        print("[-] Fehlgeschlagen")
         print(f"{'='*60}")
         sys.exit(1)
 
