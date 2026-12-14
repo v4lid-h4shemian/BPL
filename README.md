@@ -1,8 +1,17 @@
-# Beatport Playlist Downloader (FLAC mit Streaming-Abo)
+# Beatport Playlist Downloader v1.2
 
 Lädt Tracks von Beatport-Playlists im **FLAC-Format** (44.1 kHz verlustfrei) herunter.
 
 **Voraussetzung:** Aktives Beatport Streaming Professional oder Professional+ Abo (€29.99/€34.99 pro Monat).
+
+## Features
+
+✅ **Batch-Verarbeitung** - Mehrere Playlists aus einer Datei  
+✅ **Progress Bar** - Zeigt den Fortschritt an  
+✅ **Credentials-Datei** - Login-Daten werden automatisch gelesen  
+✅ **Stabil** - Retry-Logik und Error-Handling  
+✅ **Graceful Shutdown** - Sauberes Beenden mit Ctrl+C  
+✅ **FLAC-Qualität** - Verlustfreies Audio mit deinem Abo
 
 ## Installation
 

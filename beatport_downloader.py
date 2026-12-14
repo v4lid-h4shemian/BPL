@@ -44,7 +44,6 @@ class BeatportDownloader:
     def download_beatportdl(self, max_retries=3):
         """Lädt beatportdl herunter mit Retry-Logik"""
         if self.beatportdl_path.exists():
-            print(f"[+] beatportdl bereits vorhanden")
             return True
         
         base_url = "https://github.com/unspok3n/beatportdl/releases/latest/download"
@@ -58,8 +57,8 @@ class BeatportDownloader:
             url = f"{base_url}/beatportdl-linux-{'arm64' if 'arm' in arch else 'amd64'}"
         
         for attempt in range(1, max_retries + 1):
-            print(f"[*] Lade beatportdl herunter... (Versuch {attempt}/{max_retries})")
             try:
+                print(f"[*] Lade beatportdl herunter...")
                 response = requests.get(url, stream=True, timeout=120)
                 response.raise_for_status()
                 
@@ -72,16 +71,13 @@ class BeatportDownloader:
                 if self.system != "windows":
                     os.chmod(self.beatportdl_path, 0o755)
                 
-                print(f"[+] Download erfolgreich")
                 return True
                 
             except Exception as e:
-                print(f"[-] Versuch {attempt} fehlgeschlagen: {e}")
                 if attempt < max_retries:
-                    print(f"[*] Warte 5 Sekunden vor nächstem Versuch...")
                     time.sleep(5)
                 else:
-                    print(f"[-] Alle Versuche fehlgeschlagen")
+                    print(f"[-] Download fehlgeschlagen: {e}")
                     return False
         
         return False
@@ -100,7 +96,7 @@ class BeatportDownloader:
             f'quality: "lossless"',
             f'show_progress: true',
             f'write_error_log: true',
-            f'max_download_workers: 3',  # Reduziert für mehr Stabilität
+            f'max_download_workers: 3',
             f'max_global_workers: 3',
             f'downloads_directory: "{output_dir_yaml}"',
             f'sort_by_context: true',
@@ -121,7 +117,6 @@ class BeatportDownloader:
         with open(config_path, 'w', encoding='utf-8') as f:
             f.write('\n'.join(config_lines) + '\n')
         
-        print(f"[+] Konfiguration erstellt")
         return config_path
     
     def download_playlist(self, url, username, password, output_dir, max_retries=2):
@@ -134,10 +129,6 @@ class BeatportDownloader:
         for attempt in range(1, max_retries + 1):
             if not self.running:
                 return False
-            
-            print(f"\n[*] Starte Download... (Versuch {attempt}/{max_retries})")
-            print(f"    Playlist: {url}")
-            print(f"    Ausgabe: {output_dir}\n")
             
             try:
                 cmd = [str(self.beatportdl_path), url]
@@ -166,38 +157,25 @@ class BeatportDownloader:
                 self.process.wait(timeout=3600)  # 1 Stunde Timeout
                 
                 if self.process.returncode == 0:
-                    print(f"\n[+] Download erfolgreich!")
                     return True
                 else:
-                    print(f"\n[-] Versuch {attempt} fehlgeschlagen (Exit Code: {self.process.returncode})")
-                    
                     # Error-Log speichern
                     error_log = self.work_dir / f"error_attempt_{attempt}.log"
                     with open(error_log, 'w', encoding='utf-8') as f:
                         f.writelines(output_lines)
-                    print(f"[*] Error-Log gespeichert: {error_log}")
                     
                     if attempt < max_retries:
-                        print(f"[*] Warte 10 Sekunden vor nächstem Versuch...")
-                        time.sleep(10)
+                        time.sleep(5)
                 
             except subprocess.TimeoutExpired:
-                print(f"\n[-] Timeout nach 1 Stunde")
                 self.process.terminate()
                 if attempt < max_retries:
-                    print(f"[*] Versuche es erneut...")
-                    time.sleep(10)
+                    time.sleep(5)
             
             except Exception as e:
-                print(f"\n[-] Fehler: {e}")
-                import traceback
-                traceback.print_exc()
-                
                 if attempt < max_retries:
-                    print(f"[*] Versuche es erneut...")
-                    time.sleep(10)
+                    time.sleep(5)
         
-        print(f"\n[-] Alle {max_retries} Versuche fehlgeschlagen")
         return False
 
 def read_urls_from_file(file_path):
@@ -221,7 +199,7 @@ def read_urls_from_file(file_path):
         return []
 
 def read_credentials():
-    """Liest Login-Daten aus credentials Datei, Umgebungsvariablen oder interaktiv"""
+    """Liest Login-Daten aus credentials Datei oder Umgebungsvariablen"""
     username = None
     password = None
     
@@ -234,7 +212,6 @@ def read_credentials():
     
     for cred_path in credentials_paths:
         if cred_path.exists():
-            print(f"[*] Lese Login-Daten aus: {cred_path}")
             try:
                 with open(cred_path, 'r', encoding='utf-8') as f:
                     lines = f.readlines()
@@ -263,13 +240,10 @@ def read_credentials():
                             password = line
                     
                     if username and password:
-                        print(f"[+] Login-Daten geladen (Username: {username})")
                         return username, password
-                    else:
-                        print(f"[!] Unvollständige credentials Datei")
                         
             except Exception as e:
-                print(f"[!] Fehler beim Lesen der credentials Datei: {e}")
+                print(f"[-] Fehler beim Lesen der credentials Datei: {e}")
             break
     
     # 2. Fallback: Umgebungsvariablen
@@ -277,23 +251,21 @@ def read_credentials():
     password = os.environ.get("BEATPORT_PASSWORD")
     
     if username and password:
-        print(f"[+] Login-Daten aus Umgebungsvariablen geladen")
         return username, password
     
-    # 3. Fallback: Interaktive Eingabe
-    print("\n[*] Keine credentials Datei gefunden")
-    print("[*] Erstelle credentials Datei mit:")
-    print("    username: deine@email.de")
-    print("    password: dein_passwort")
-    
-    username = input("\nBeatport E-Mail: ").strip()
-    password = input("Beatport Passwort: ").strip()
-    
-    return username, password
+    # Keine Login-Daten gefunden
+    return None, None
+
+def print_progress(current, total, width=40):
+    """Gibt eine einfache Progress Bar aus"""
+    percent = current / total
+    filled = int(width * percent)
+    bar = '█' * filled + '░' * (width - filled)
+    return f'[{bar}] {current}/{total} ({percent*100:.1f}%)'
 
 def main():
     print("="*60)
-    print("Beatport Playlist Downloader v1.1 - Stable")
+    print("Beatport Playlist Downloader v1.2 - Stable")
     print("="*60)
     
     if len(sys.argv) < 2:
@@ -302,45 +274,33 @@ def main():
         print("\nBeispiele:")
         print("  python beatport_downloader.py https://www.beatport.com/playlist/my-playlist/123456")
         print("  python beatport_downloader.py playlists.txt")
-        print("\nDatei-Format (playlists.txt):")
-        print("  https://www.beatport.com/playlist/playlist1/123")
-        print("  https://www.beatport.com/playlist/playlist2/456")
-        print("  # Kommentare mit # sind erlaubt")
         sys.exit(1)
     
     input_arg = sys.argv[1]
     
-    # Prüfe ob es eine Datei ist
+    # URLs lesen
     urls = []
     if os.path.isfile(input_arg):
-        print(f"\n[*] Lese URLs aus Datei: {input_arg}")
         urls = read_urls_from_file(input_arg)
-        
         if not urls:
             print("[-] Keine gültigen URLs in der Datei gefunden!")
             sys.exit(1)
-        
-        print(f"[+] {len(urls)} Playlist(s) gefunden")
     else:
-        # Einzelne URL
         urls = [input_arg]
     
-    # Login-Daten
-    print("\n" + "="*60)
-    print("Login-Daten")
-    print("="*60)
-    
+    # Login-Daten lesen (KEINE Fragen!)
     username, password = read_credentials()
     
     if not username or not password:
         print("[-] Login-Daten fehlen!")
+        print("\n[!] Erstelle eine 'credentials' Datei mit:")
+        print("    username: deine@email.de")
+        print("    password: dein_passwort")
         sys.exit(1)
     
     # Ausgabe-Verzeichnis
     output_dir = Path.cwd() / "downloads"
     output_dir.mkdir(exist_ok=True)
-    
-    print(f"\n[+] Ausgabe-Verzeichnis: {output_dir}")
     
     # Downloader starten
     downloader = BeatportDownloader()
@@ -353,55 +313,51 @@ def main():
     
     try:
         for i, url in enumerate(urls, 1):
-            print(f"\n{'='*60}")
-            print(f"Playlist {i}/{total}")
-            print(f"{'='*60}")
+            # Progress Bar anzeigen
+            print(f"\n{print_progress(i, total)}")
+            print(f"→ {url}")
+            print("-" * 60)
             
             success = downloader.download_playlist(url, username, password, str(output_dir))
             
             if success:
                 successful += 1
+                print(f"✓ Playlist {i}/{total} erfolgreich")
             else:
                 failed += 1
                 failed_urls.append(url)
+                print(f"✗ Playlist {i}/{total} fehlgeschlagen")
             
-            # Pause zwischen Downloads
+            # Kurze Pause zwischen Playlists
             if i < total:
-                print(f"\n[*] Warte 5 Sekunden vor nächster Playlist...")
-                time.sleep(5)
+                time.sleep(2)
         
         # Zusammenfassung
         print(f"\n{'='*60}")
-        print("ZUSAMMENFASSUNG")
+        print("FERTIG")
         print(f"{'='*60}")
-        print(f"Playlists gesamt: {total}")
-        print(f"Erfolgreich: {successful}")
-        print(f"Fehlgeschlagen: {failed}")
+        print(f"{print_progress(successful, total)}")
         
         if failed_urls:
-            print(f"\nFehlgeschlagene Playlists:")
+            print(f"\nFehlgeschlagen:")
             for url in failed_urls:
-                print(f"  - {url}")
+                print(f"  ✗ {url}")
         
-        if successful > 0:
-            print(f"\n[+] Downloads: {output_dir}")
+        print(f"\nDownloads: {output_dir}")
         
         if failed > 0:
-            print(f"\n[!] Prüfe die Error-Logs in: {downloader.work_dir}")
             sys.exit(1)
         else:
-            print(f"\n[+] Alle Playlists erfolgreich heruntergeladen!")
+            print(f"\n✓ Alle Playlists erfolgreich!")
             sys.exit(0)
     
     except KeyboardInterrupt:
-        print("\n\n[!] Abbruch durch Benutzer")
-        print(f"\n[!] Bereits heruntergeladen: {successful}/{total}")
+        print(f"\n\n[!] Abbruch")
+        print(f"{print_progress(successful, total)}")
         sys.exit(130)
     
     except Exception as e:
-        print(f"\n\n[-] Unerwarteter Fehler: {e}")
-        import traceback
-        traceback.print_exc()
+        print(f"\n\n[-] Fehler: {e}")
         sys.exit(1)
 
 if __name__ == "__main__":
