@@ -164,11 +164,37 @@ class BeatportDownloader:
                 
                 # Output in Echtzeit anzeigen
                 output_lines = []
+                skip_output = False
+                
                 for line in self.process.stdout:
                     if not self.running:
                         self.process.terminate()
                         return False
                     
+                    # Filtere unerwünschte Ausgaben
+                    if "Enter url or search query:" in line:
+                        # beatportdl wartet auf Input -> Prozess beenden
+                        print("[!] beatportdl wartet auf Input - beende...")
+                        self.process.terminate()
+                        try:
+                            self.process.wait(timeout=2)
+                        except:
+                            self.process.kill()
+                        return False
+                    
+                    # Unterdrücke die komische Suchauswahl
+                    if any(x in line for x in ["Search results:", "Enter the result number(s):", "[ Tracks ]", "[ Releases ]"]):
+                        skip_output = True
+                        continue
+                    
+                    if skip_output and line.strip().startswith(tuple(str(i) + "." for i in range(1, 21))):
+                        continue
+                    
+                    if "invalid result number" in line:
+                        skip_output = False
+                        continue
+                    
+                    # Normale Ausgabe
                     print(line, end='')
                     output_lines.append(line)
                 
