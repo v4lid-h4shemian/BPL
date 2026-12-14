@@ -61,7 +61,11 @@ class BeatportDownloader:
         """Erstellt die beatportdl Konfigurationsdatei im Arbeitsverzeichnis"""
         config_path = self.work_dir / "beatportdl-config.yml"
         
-        # YAML mit korrekter Formatierung - ALLE Strings in Anführungszeichen
+        # Windows-Pfade: Backslashes zu Forward Slashes konvertieren
+        output_dir_yaml = output_dir.replace('\\', '/')
+        
+        # YAML mit korrekter Formatierung
+        # WICHTIG: Pfade mit Forward Slashes, keine Backslashes!
         config_lines = [
             f'username: "{username}"',
             f'password: "{password}"',
@@ -70,7 +74,7 @@ class BeatportDownloader:
             f'write_error_log: true',
             f'max_download_workers: 5',
             f'max_global_workers: 5',
-            f'downloads_directory: "{output_dir}"',
+            f'downloads_directory: "{output_dir_yaml}"',
             f'sort_by_context: true',
             f'sort_by_label: false',
             f'force_release_directories: false',
@@ -90,6 +94,10 @@ class BeatportDownloader:
             f.write('\n'.join(config_lines) + '\n')
         
         print(f"[+] Konfiguration erstellt: {config_path}")
+        print(f"[DEBUG] Config-Inhalt:")
+        with open(config_path, 'r', encoding='utf-8') as f:
+            print(f.read())
+        
         return config_path
     
     def download_playlist(self, url, username, password, output_dir):
