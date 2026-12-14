@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-Beatport Playlist Downloader - Einfache beatportdl Integration
+Beatport Playlist Downloader - beatportdl Integration
 """
 
 import os
 import sys
+import shutil
 import requests
 import subprocess
 import platform
@@ -13,9 +14,13 @@ from pathlib import Path
 class BeatportDownloader:
     def __init__(self):
         self.system = platform.system().lower()
-        self.config_dir = Path.home() / ".beatport_downloader"
-        self.config_dir.mkdir(exist_ok=True)
-        self.beatportdl_path = self.config_dir / ("beatportdl.exe" if self.system == "windows" else "beatportdl")
+        self.work_dir = Path.cwd() / ".beatport_work"
+        self.work_dir.mkdir(exist_ok=True)
+        
+        if self.system == "windows":
+            self.beatportdl_path = self.work_dir / "beatportdl.exe"
+        else:
+            self.beatportdl_path = self.work_dir / "beatportdl"
     
     def download_beatportdl(self):
         """Lädt beatportdl herunter"""
@@ -23,14 +28,13 @@ class BeatportDownloader:
             print(f"[+] beatportdl bereits vorhanden")
             return True
         
-        # Download URL basierend auf System
         base_url = "https://github.com/unspok3n/beatportdl/releases/latest/download"
         if self.system == "windows":
             url = f"{base_url}/beatportdl-windows-amd64.exe"
         elif self.system == "darwin":
             arch = platform.machine()
             url = f"{base_url}/beatportdl-darwin-{'arm64' if 'arm' in arch else 'amd64'}"
-        else:  # linux
+        else:
             arch = platform.machine()
             url = f"{base_url}/beatportdl-linux-{'arm64' if 'arm' in arch else 'amd64'}"
         
@@ -43,7 +47,6 @@ class BeatportDownloader:
                 for chunk in response.iter_content(chunk_size=8192):
                     f.write(chunk)
             
-            # Ausführbar machen (Linux/macOS)
             if self.system != "windows":
                 os.chmod(self.beatportdl_path, 0o755)
             
@@ -55,60 +58,63 @@ class BeatportDownloader:
             return False
     
     def create_config(self, username, password, output_dir):
-        """Erstellt die beatportdl Konfigurationsdatei"""
-        config_path = self.config_dir / "beatportdl-config.yml"
+        """Erstellt die beatportdl Konfigurationsdatei im Arbeitsverzeichnis"""
+        config_path = self.work_dir / "beatportdl-config.yml"
         
-        # YAML mit korrekter Formatierung
-        config_content = f"""username: {username}
-password: {password}
-quality: lossless
-show_progress: true
-write_error_log: true
-max_download_workers: 5
-max_global_workers: 5
-downloads_directory: {output_dir}
-sort_by_context: true
-sort_by_label: false
-force_release_directories: false
-track_exists: skip
-track_number_padding: 2
-cover_size: 1400x1400
-keep_cover: true
-fix_tags: true
-track_file_template: "{{number}}. {{artists}} - {{name}} ({{mix_name}})"
-playlist_directory_template: "{{name}}"
-artists_limit: 3
-artists_short_form: VA
-key_system: standard-short
-"""
+        # YAML mit korrekter Formatierung - ALLE Strings in Anführungszeichen
+        config_lines = [
+            f'username: "{username}"',
+            f'password: "{password}"',
+            f'quality: "lossless"',
+            f'show_progress: true',
+            f'write_error_log: true',
+            f'max_download_workers: 5',
+            f'max_global_workers: 5',
+            f'downloads_directory: "{output_dir}"',
+            f'sort_by_context: true',
+            f'sort_by_label: false',
+            f'force_release_directories: false',
+            f'track_exists: "skip"',
+            f'track_number_padding: 2',
+            f'cover_size: "1400x1400"',
+            f'keep_cover: true',
+            f'fix_tags: true',
+            f'track_file_template: "{{number}}. {{artists}} - {{name}} ({{mix_name}})"',
+            f'playlist_directory_template: "{{name}}"',
+            f'artists_limit: 3',
+            f'artists_short_form: "VA"',
+            f'key_system: "standard-short"',
+        ]
         
         with open(config_path, 'w', encoding='utf-8') as f:
-            f.write(config_content)
+            f.write('\n'.join(config_lines) + '\n')
         
-        print(f"[+] Konfiguration erstellt")
+        print(f"[+] Konfiguration erstellt: {config_path}")
         return config_path
     
     def download_playlist(self, url, username, password, output_dir):
         """Lädt eine Playlist herunter"""
-        # beatportdl herunterladen wenn nötig
         if not self.download_beatportdl():
             return False
         
-        # Konfiguration erstellen
         config_path = self.create_config(username, password, output_dir)
         
-        # beatportdl ausführen
         print(f"\n[*] Starte Download...")
         print(f"    Playlist: {url}")
         print(f"    Ausgabe: {output_dir}\n")
         
         try:
-            # beatportdl mit URL als Argument
-            cmd = [str(self.beatportdl_path), "-config", str(config_path), url]
+            # beatportdl sucht die Config automatisch im Arbeitsverzeichnis
+            # Also müssen wir von dort aus starten
+            cmd = [str(self.beatportdl_path), url]
             
-            # Prozess starten
+            print(f"[*] Befehl: {' '.join(cmd)}")
+            print(f"[*] Arbeitsverzeichnis: {self.work_dir}\n")
+            
+            # Prozess im Arbeitsverzeichnis starten (wo die Config liegt)
             process = subprocess.Popen(
                 cmd,
+                cwd=str(self.work_dir),  # Wichtig: Config wird hier gesucht
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -131,6 +137,8 @@ key_system: standard-short
                 
         except Exception as e:
             print(f"\n[-] Fehler: {e}")
+            import traceback
+            traceback.print_exc()
             return False
 
 def main():
@@ -141,8 +149,6 @@ def main():
     if len(sys.argv) < 2:
         print("\nVerwendung:")
         print("  python beatport_downloader.py <playlist_url>")
-        print("\nBeispiel:")
-        print("  python beatport_downloader.py https://www.beatport.com/playlist/my-playlist/123456")
         sys.exit(1)
     
     url = sys.argv[1]
@@ -174,7 +180,7 @@ def main():
     # Downloader starten
     downloader = BeatportDownloader()
     
-    success = downloader.download_playlist(url, username, password, output_dir)
+    success = downloader.download_playlist(url, username, password, str(output_dir))
     
     if success:
         print(f"\n{'='*60}")
